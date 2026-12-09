@@ -68,9 +68,11 @@ public:
 	bool	IsPrimed() const { return (m_AttackPaused != 0); }
 
 	bool CanBePickedUpByClass(int classId) OVERRIDE;
-private:
+
+protected:
 	CNetworkVar(bool, m_bRedraw);	//Draw the weapon again after throwing a grenade
 
+private:
 	CNetworkVar(int, m_AttackPaused);
 	CNetworkVar(bool, m_bDrawbackFinished);
 

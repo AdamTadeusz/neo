@@ -1829,6 +1829,7 @@ set(UNITY_SOURCE_NEO_WEAPONS
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_pz.cpp
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_smac.cpp
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_smokegrenade.cpp
+    ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_whitephosphorusgrenade.cpp
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_srm.cpp
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_srms.cpp
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_srs.cpp
@@ -1873,6 +1874,7 @@ target_sources_grouped(
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_pz.h
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_smac.h
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_smokegrenade.h
+    ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_whitephosphorusgrenade.h
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_srm.h
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_srms.h
     ${CMAKE_SOURCE_DIR}/game/shared/neo/weapons/weapon_srs.h
