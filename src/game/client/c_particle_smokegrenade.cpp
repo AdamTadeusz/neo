@@ -20,10 +20,6 @@
 #include "c_cs_player.h"
 #endif
 
-#ifdef NEO
-#include "c_neo_player.h"
-#endif
-
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -821,6 +817,9 @@ void C_ParticleSmokeGrenade::RecvProxy_CurrentStage(  const CRecvProxyData *pDat
 	}
 }
 
+#ifdef NEO
+ConVar sv_neo_smoke_bloom_layers("sv_neo_smoke_bloom_layers", "2", FCVAR_CHEAT, "Amount of smoke layers atop each other.", true, 0.0, true, 32.0);
+#endif // NEO
 void C_ParticleSmokeGrenade::FillVolume()
 {
 	m_CurrentStage = 1;
@@ -878,7 +877,7 @@ void C_ParticleSmokeGrenade::FillVolume()
 					*/
 					{
 						SmokeGrenadeParticle *pParticle = 
-							(SmokeGrenadeParticle*)m_ParticleEffect.AddParticle(sizeof(SmokeGrenadeParticle), m_MaterialHandles[rand() % NUM_MATERIAL_HANDLES]);
+							(SmokeGrenadeParticle*)m_ParticleEffect.AddParticle(sizeof(SmokeGrenadeParticle), m_MaterialHandles[Min(NUM_MATERIAL_HANDLES - 1, sv_neo_smoke_bloom_layers.GetInt() - 1)]);
 
 						if(pParticle)
 						{

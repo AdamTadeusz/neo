@@ -819,6 +819,10 @@ int CParticleEffectBinding::DrawMaterialParticles(
 	m_pSim->RenderParticles( &renderIterator );
 	g_nParticlesDrawn += m_nActiveParticles;
 
+#ifdef NEO
+	engine->Con_NPrintf(0, "Num Particles Drawn: %i", g_nParticlesDrawn);
+#endif // NEO
+
 	if( bBucketSort )
 	{
 		DoBucketSort( pMaterial, renderIterator.m_zCoords, renderIterator.m_nZCoords, renderIterator.m_MinZ, renderIterator.m_MaxZ );

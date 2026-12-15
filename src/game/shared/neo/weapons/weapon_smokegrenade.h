@@ -64,7 +64,11 @@ public:
 	void Operator_HandleAnimEvent(animevent_t* pEvent, CBaseCombatCharacter* pOperator);
 #endif
 
+#ifdef NEO
+	virtual void	ThrowGrenade(CNEO_Player* pPlayer, bool isAlive = true, CBaseEntity *pAttacker = NULL);
+#else
 	void	ThrowGrenade(CNEO_Player* pPlayer, bool isAlive = true, CBaseEntity *pAttacker = NULL);
+#endif // NEO
 	bool	IsPrimed() const { return (m_AttackPaused != 0); }
 
 	bool CanBePickedUpByClass(int classId) OVERRIDE;

@@ -4,6 +4,8 @@
 #pragma once
 #endif
 
+#include "weapon_smokegrenade.h"
+
 #define GRENADE_RADIUS	4.0f // inches
 
 #ifdef CLIENT_DLL
@@ -26,7 +28,7 @@ public:
 	NEO_WEP_BITS_UNDERLYING_TYPE WeaponIndex() const override { return NEO_WIDX_PHOSPHORUS_GRENADE; }
 	virtual NEO_WEP_BITS_UNDERLYING_TYPE GetNeoWepBits(void) const { return NEO_WEP_PHOSPHORUS_GRENADE | NEO_WEP_THROWABLE; }
 
-	void	ThrowGrenade(CNEO_Player* pPlayer, bool isAlive = true, CBaseEntity *pAttacker = NULL);
+	void	ThrowGrenade(CNEO_Player* pPlayer, bool isAlive = true, CBaseEntity *pAttacker = NULL) override;
 
 	CWeaponWhitePhosphorusGrenade(const CWeaponWhitePhosphorusGrenade& other);
 };

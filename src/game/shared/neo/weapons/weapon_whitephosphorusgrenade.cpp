@@ -1,22 +1,16 @@
 #include "cbase.h"
 #include "weapon_whitephosphorusgrenade.h"
 
-#include "basegrenade_shared.h"
-
 #ifdef GAME_DLL
 #include "neo_smokegrenade.h"
+#include "neo_whitephosphorusgrenade.h"
 #endif
 
 #ifdef CLIENT_DLL
 #include "c_hl2mp_player.h"
-#include "c_te_effect_dispatch.h"
 #else
 #include "hl2mp_player.h"
-#include "te_effect_dispatch.h"
-#include "grenade_frag.h"
 #endif
-
-#include "effect_dispatch_data.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -35,7 +29,7 @@ END_PREDICTION_DATA()
 
 NEO_IMPLEMENT_ACTTABLE(CWeaponWhitePhosphorusGrenade)
 
-LINK_ENTITY_TO_CLASS(weapon_whitephoshporusgrenade, CWeaponWhitePhosphorusGrenade);
+LINK_ENTITY_TO_CLASS(weapon_whitephosphorusgrenade, CWeaponWhitePhosphorusGrenade);
 
 PRECACHE_WEAPON_REGISTER(weapon_whitephosphorusgrenade);
 
@@ -44,6 +38,7 @@ CWeaponWhitePhosphorusGrenade::CWeaponWhitePhosphorusGrenade()
 }
 
 extern ConVar sv_neo_grenade_fuse_timer;
+extern ConVar sv_neo_grenade_throw_intensity;
 void CWeaponWhitePhosphorusGrenade::ThrowGrenade(CNEO_Player* pPlayer, bool isAlive, CBaseEntity *pAttacker)
 {
 	if (!sv_neo_infinite_white_phosphorus_grenades.GetBool())

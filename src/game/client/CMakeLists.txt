@@ -775,6 +775,7 @@ set(UNITY_SOURCE_TEMPORARY_ENTITIES
     c_movie_explosion.cpp
     c_particle_fire.cpp
     c_particle_smokegrenade.cpp
+    c_particle_whitephosphorusgrenade.cpp
     c_prop_vehicle.cpp
     c_recipientfilter.cpp
     c_smoke_trail.cpp

@@ -31,7 +31,7 @@ private:
 	Vector m_lastPos;
 };
 
-CBaseGrenadeProjectile* NEOSmokegrenade_Create(const Vector& position, const QAngle& angles, const Vector& velocity,
+CBaseGrenadeProjectile* NEOWhitephosphorusgrenade_Create(const Vector& position, const QAngle& angles, const Vector& velocity,
 	const AngularImpulse& angVelocity, CBaseEntity* pOwner);
 
 bool NEOSmokegrenade_WasPunted(const CBaseEntity* pEntity);

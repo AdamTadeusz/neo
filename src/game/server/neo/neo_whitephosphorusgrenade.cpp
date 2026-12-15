@@ -2,7 +2,7 @@
 #include "neo_whitephosphorusgrenade.h"
 #include "neo_smokelineofsightblocker.h"
 
-#include "particle_smokegrenade.h"
+#include "particle_whitephosphorusgrenade.h"
 
 #include "mathlib/vector.h"
 
@@ -67,12 +67,6 @@ int CNEOGrenadeWhitephosphorus::OnTakeDamage(const CTakeDamageInfo& inputInfo)
 
 void CNEOGrenadeWhitephosphorus::Detonate(void)
 {
-#if(0)
-	Vector randVec;
-	randVec.Random((-sv_neo_smoke_bloom_radius.GetFloat() * 0.05f), (sv_neo_smoke_bloom_radius.GetFloat() * 0.05f));
-	UTIL_Smoke(GetAbsOrigin() + randVec, sv_neo_smoke_bloom_radius.GetFloat(), 1.0f);
-#endif
-
 	if (!m_hasBeenMadeNonSolid)
 	{
 		m_hasBeenMadeNonSolid = true;
@@ -104,7 +98,7 @@ void CNEOGrenadeWhitephosphorus::SetupParticles(size_t number)
 {
 	for (size_t i = 0; i < number; ++i)
 	{
-		auto ptr = dynamic_cast<ParticleSmokeGrenade*>(CreateEntityByName(PARTICLESMOKEGRENADE_ENTITYNAME));
+		auto ptr = dynamic_cast<ParticleWhitephosphorusGrenade*>(CreateEntityByName(PARTICLEWHITEPHOSPHORUSGRENADE_ENTITYNAME));
 		Assert(ptr);
 		if (ptr)
 		{
@@ -137,11 +131,11 @@ void CNEOGrenadeWhitephosphorus::SetupParticles(size_t number)
 	}
 }
 
-CBaseGrenadeProjectile* NEOSmokegrenade_Create(const Vector& position, const QAngle& angles, const Vector& velocity,
+CBaseGrenadeProjectile* NEOWhitephosphorusgrenade_Create(const Vector& position, const QAngle& angles, const Vector& velocity,
 	const AngularImpulse& angVelocity, CBaseEntity* pOwner)
 {
 	// Don't set the owner here, or the player can't interact with grenades he's thrown
-	CNEOGrenadeSmoke* pGrenade = (CNEOGrenadeSmoke*)CBaseEntity::Create("neo_grenade_smoke", position, angles, pOwner);
+	CNEOGrenadeWhitephosphorus* pGrenade = (CNEOGrenadeWhitephosphorus*)CBaseEntity::Create("neo_grenade_whitephosphorus", position, angles, pOwner);
 
 	pGrenade->SetAbsVelocity(velocity);
 	pGrenade->ApplyLocalAngularVelocityImpulse(angVelocity);

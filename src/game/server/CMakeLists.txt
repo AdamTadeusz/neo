@@ -780,6 +780,7 @@ target_sources_grouped(
     particle_fire.h
     particle_light.h
     particle_smokegrenade.h
+    particle_whitephosphorusgrenade.h
     pathtrack.h
     phys_controller.h
     physconstraint.h
@@ -857,6 +858,7 @@ set(UNITY_SOURCE_TEMPORARY_ENTITIES
     movie_explosion.cpp
     particle_fire.cpp
     particle_smokegrenade.cpp
+    particle_whitephosphorusgrenade.cpp
     plasma.cpp
     smoke_trail.cpp
     smokestack.cpp

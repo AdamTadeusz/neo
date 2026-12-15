@@ -30,7 +30,11 @@ public:
 public:
 
 	// Tell the client entity to start filling the volume.
+#ifdef NEO
+	virtual void		FillVolume();
+#else
 	void				FillVolume();
+#endif // NEO
 
 	// Set the times it fades out at.
 	void				SetFadeTime(float startTime, float endTime);
