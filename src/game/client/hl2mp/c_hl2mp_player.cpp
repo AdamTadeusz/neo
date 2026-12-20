@@ -1419,7 +1419,45 @@ void C_HL2MPRagdoll::CreateHL2MPRagdoll( void )
 	if ( pPlayer && !pPlayer->IsDormant() )
 #endif
 	{
+#ifdef NEO
+		// NEO HACK (Adam) see https://github.com/ValveSoftware/source-sdk-2013/issues/2098
+		const int pelvis = pPlayer->LookupBone( "ValveBiped.Bip01_Pelvis" );
+		Vector playerPelvisPos = vec3_origin;
+		QAngle playerPelvisAngles = vec3_angle;
+		if (pelvis >= 0)
+		{
+			// Ensure the player's current rendered pose is in the bone cache, then
+			// save the pelvis position before the sampling helper changes time.
+			pPlayer->SetupBones( NULL, -1, BONE_USED_BY_ANYTHING, gpGlobals->curtime );
+			pPlayer->GetBonePosition( pelvis, playerPelvisPos, playerPelvisAngles );
+		}
+#endif // NEO
 		pPlayer->GetRagdollInitBoneArrays( boneDelta0, boneDelta1, currentBones, boneDt );
+#ifdef NEO
+		// NEO HACK (Adam) see https://github.com/ValveSoftware/source-sdk-2013/issues/2098
+		// We check the difference between the position of the player's pelvis in the player model and in the ragdoll, then translate the bones by the difference.
+		if (pelvis >= 0)
+		{
+			Vector pelvisPos = vec3_origin;
+			MatrixGetColumn(currentBones[pelvis], 3, pelvisPos);
+			const Vector offset = playerPelvisPos - pelvisPos;
+			const int boneCount = pNEOPlayer->GetModelPtr()->numbones();
+
+			for (int i = 0; i < boneCount; ++i)
+			{
+				Vector position;
+
+				MatrixGetColumn(boneDelta0[i], 3, position);
+				MatrixSetColumn(position + offset, 3, boneDelta0[i]);
+
+				MatrixGetColumn(boneDelta1[i], 3, position);
+				MatrixSetColumn(position + offset, 3, boneDelta1[i]);
+
+				MatrixGetColumn(currentBones[i], 3, position);
+				MatrixSetColumn(position + offset, 3, currentBones[i]);
+			}
+		}
+#endif // NEO
 	}
 	else
 	{
