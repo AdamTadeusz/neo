@@ -306,6 +306,13 @@ public:
 	void							CreateUnragdollInfo( C_BaseAnimating *pRagdoll );
 	bool							ForceSetupBonesAtTime( matrix3x4_t *pBonesOut, float flTime );
 	virtual bool					GetRagdollInitBoneArrays( matrix3x4_t *pDeltaBones0, matrix3x4_t *pDeltaBones1, matrix3x4_t *pCurrentBones, float boneDt );
+#ifdef NEO
+	// NEO debug: per-sample hook for the ragdoll-creation instrumentation (neo_debug_ragdoll >= 1),
+	// fired by GetRagdollInitBoneArrays after each bone sample is taken.
+	// nStage: 0 = delta bones at curtime-boneDt, 1 = delta bones at curtime,
+	//         2 = current bones re-setup at PhysGetSyncCreateTime(), 3 = current bones from the cache.
+	virtual void					NeoDebugRagdollBoneSample( int nStage, const matrix3x4_t *pBones, float flSampleTime );
+#endif
 
 	// For shadows rendering the correct body + sequence...
 	virtual int GetBody()			{ return m_nBody; }

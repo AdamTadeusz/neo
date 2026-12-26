@@ -4993,8 +4993,14 @@ bool C_BaseAnimating::GetRagdollInitBoneArrays( matrix3x4_t *pDeltaBones0, matri
 
 	if ( !ForceSetupBonesAtTime( pDeltaBones0, gpGlobals->curtime - boneDt ) )
 		bSuccess = false;
+#ifdef NEO
+	NeoDebugRagdollBoneSample( 0, pDeltaBones0, gpGlobals->curtime - boneDt );
+#endif
 	if ( !ForceSetupBonesAtTime( pDeltaBones1, gpGlobals->curtime ) )
 		bSuccess = false;
+#ifdef NEO
+	NeoDebugRagdollBoneSample( 1, pDeltaBones1, gpGlobals->curtime );
+#endif
 
 	float ragdollCreateTime = PhysGetSyncCreateTime();
 	if ( ragdollCreateTime != gpGlobals->curtime )
@@ -5005,14 +5011,39 @@ bool C_BaseAnimating::GetRagdollInitBoneArrays( matrix3x4_t *pDeltaBones0, matri
 		// and pop into the future a bit at this point of transition
 		if ( !ForceSetupBonesAtTime( pCurrentBones, ragdollCreateTime ) )
 			bSuccess = false;
+#ifdef NEO
+		NeoDebugRagdollBoneSample( 2, pCurrentBones, ragdollCreateTime );
+#endif
 	}
 	else
 	{
 		memcpy( pCurrentBones, m_CachedBoneData.Base(), sizeof( matrix3x4_t ) * m_CachedBoneData.Count() );
+#ifdef NEO
+		NeoDebugRagdollBoneSample( 3, pCurrentBones, gpGlobals->curtime );
+#endif
 	}
 
 	return bSuccess;
 }
+
+#ifdef NEO
+//-----------------------------------------------------------------------------
+// Purpose: NEO debug hook (neo_debug_ragdoll >= 1). Generic per-sample dump for
+//          the ragdoll-creation instrumentation; C_HL2MP_Player overrides this
+//          with the full interpolated-state dump. Gated by the cvar.
+//-----------------------------------------------------------------------------
+void C_BaseAnimating::NeoDebugRagdollBoneSample( int nStage, const matrix3x4_t *pBones, float flSampleTime )
+{
+	if ( neo_debug_ragdoll.GetInt() < 1 )
+		return;
+
+	// Root bone (bone 0) translation: m_flMatVal is row-major [row][col], col 3 = origin.
+	const Vector vecRoot( pBones[0].m_flMatVal[0][3], pBones[0].m_flMatVal[1][3], pBones[0].m_flMatVal[2][3] );
+	Msg( "ragdoll-sample: ent=%d cls=%s stage=%d t=%.3f cur=%.3f root=(%.1f %.1f %.1f)\n",
+		entindex(), GetClassname(), nStage, flSampleTime, gpGlobals->curtime,
+		vecRoot.x, vecRoot.y, vecRoot.z );
+}
+#endif // NEO
 
 C_BaseAnimating *C_BaseAnimating::CreateRagdollCopy()
 {
@@ -5379,7 +5410,13 @@ void C_BaseAnimating::Simulate()
 		DoAnimationEvents( GetModelPtr() );
 	}
 	BaseClass::Simulate();
+#ifdef NEO
+	// NEO: see NeoShouldPreserveInterpHistory (c_baseplayer.h) - don't wipe a
+	// dying/dead remote player's history on PlayerDeathThink parity flips.
+	if ( IsNoInterpolationFrame() && !NeoShouldPreserveInterpHistory() )
+#else
 	if ( IsNoInterpolationFrame() )
+#endif
 	{
 		ResetLatched();
 	}

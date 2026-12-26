@@ -46,6 +46,13 @@
 // this global keeps the last known server packet tick (to avoid calling engine->GetLastTimestamp() all the time)
 extern float g_flLastPacketTimestamp;
 
+// NEO debug instrumentation for the player-ragdoll-creation investigation (issue 2098 family).
+// neo_debug_ragdoll: 0 = off, 1 = dump ragdoll creation: per-sample interpolated state during
+//   GetRagdollInitBoneArrays (ragdoll-sample lines, one virtual-hook line per bone sample),
+//   player state after sampling (ragdoll-player), bone arrays vs server death state (ragdoll-create),
+//   and the momentum-correction internals (ragdoll-mom). Lines join by ent/t.
+extern ConVar neo_debug_ragdoll;
+
 inline void Interpolation_SetLastPacketTimeStamp( float timestamp)
 {
 	Assert( timestamp > 0 );

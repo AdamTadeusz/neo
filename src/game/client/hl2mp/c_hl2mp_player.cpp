@@ -22,6 +22,7 @@
 #include "c_neo_player.h"
 #include "neo_player_shared.h"
 #include "in_main.h"
+#include "physics.h"			// PhysGetSyncCreateTime (ragdoll-creation dump)
 #endif
 
 // Don't alias here
@@ -1408,6 +1409,9 @@ void C_HL2MPRagdoll::CreateHL2MPRagdoll( void )
 	matrix3x4_t boneDelta1[MAXSTUDIOBONES];
 	matrix3x4_t currentBones[MAXSTUDIOBONES];
 	const float boneDt = 0.05f;
+#ifdef NEO
+	bool bSampledPlayerBones = false;
+#endif
 
 #ifdef NEO
 	// NEO HACK DG: Crazy mismatch between the JGR model and the old
@@ -1420,11 +1424,23 @@ void C_HL2MPRagdoll::CreateHL2MPRagdoll( void )
 #endif
 	{
 		pPlayer->GetRagdollInitBoneArrays( boneDelta0, boneDelta1, currentBones, boneDt );
+#ifdef NEO
+		bSampledPlayerBones = true;
+#endif
 	}
 	else
 	{
 		GetRagdollInitBoneArrays( boneDelta0, boneDelta1, currentBones, boneDt );
 	}
+
+#ifdef NEO
+	if ( neo_debug_ragdoll.GetInt() >= 1 )
+	{
+		NeoDebugRagdollDump( pPlayer, boneDelta0, boneDelta1, currentBones, boneDt, bSampledPlayerBones );
+		if ( pPlayer )
+			pPlayer->NeoDebugRagdollPlayerDump();
+	}
+#endif
 
 	InitAsClientRagdoll( boneDelta0, boneDelta1, currentBones, boneDt );
 #ifdef NEO
@@ -1444,6 +1460,11 @@ void C_HL2MPRagdoll::CreateHL2MPRagdoll( void )
 		ragdoll_t *pRagdollData = m_pRagdoll->GetRagdoll();
 		Vector vecAnimMomentum = vec3_origin;
 		float flTotalMass = 0.f;
+#ifdef NEO
+		const bool bDbgRagdoll = neo_debug_ragdoll.GetInt() >= 1;
+		float flMaxBoneVel = 0.f;
+		int iMaxBoneVelIndex = -1;
+#endif
 		for (int i = 0; i < pRagdollData->listCount; ++i)
 		{
 			IPhysicsObject *pObject = pRagdollData->list[i].pObject;
@@ -1456,6 +1477,17 @@ void C_HL2MPRagdoll::CreateHL2MPRagdoll( void )
 			AngularImpulse angVelocity;
 			const int iBone = pRagdollData->boneIndex[i];
 			CalcBoneDerivatives(vecVelocity, angVelocity, boneDelta0[iBone], boneDelta1[iBone], boneDt);
+#ifdef NEO
+			if ( bDbgRagdoll )
+			{
+				float flBoneVel = vecVelocity.Length();
+				if ( flBoneVel > flMaxBoneVel )
+				{
+					flMaxBoneVel = flBoneVel;
+					iMaxBoneVelIndex = iBone;
+				}
+			}
+#endif
 			vecAnimMomentum += vecVelocity * pObject->GetMass();
 			flTotalMass += pObject->GetMass();
 		}
@@ -1463,6 +1495,18 @@ void C_HL2MPRagdoll::CreateHL2MPRagdoll( void )
 		if (flTotalMass > 0.f)
 		{
 			Vector vecVelocityCorrection = GetInitialRagdollVelocity() - (vecAnimMomentum / flTotalMass);
+#ifdef NEO
+			if ( bDbgRagdoll )
+			{
+				const Vector vecSrvVel = GetInitialRagdollVelocity();
+				Msg( "ragdoll-mom: ent=%d t=%.3f srvVel=(%.1f %.1f %.1f) animMom=(%.1f %.1f %.1f) mass=%.1f corr=(%.1f %.1f %.1f) maxBoneVel=%.1f@%d\n",
+					entindex(), gpGlobals->curtime,
+					vecSrvVel.x, vecSrvVel.y, vecSrvVel.z,
+					vecAnimMomentum.x, vecAnimMomentum.y, vecAnimMomentum.z, flTotalMass,
+					vecVelocityCorrection.x, vecVelocityCorrection.y, vecVelocityCorrection.z,
+					flMaxBoneVel, iMaxBoneVelIndex );
+			}
+#endif
 			for (int i = 0; i < pRagdollData->listCount; ++i)
 			{
 				if (IPhysicsObject *pObject = pRagdollData->list[i].pObject)
@@ -1474,6 +1518,75 @@ void C_HL2MPRagdoll::CreateHL2MPRagdoll( void )
 	}
 #endif // NEO
 }
+
+#ifdef NEO
+//-----------------------------------------------------------------------------
+// Purpose: NEO debug (neo_debug_ragdoll >= 1). Ragdoll-side dump at creation:
+//          server death state (m_vecRagdollOrigin/Velocity, filled by the
+//          server's CreateRagdollEntity from the player's abs origin/velocity
+//          at death) vs where the bone arrays actually place/orient the
+//          ragdoll, plus per-bone velocity stats over the delta window (what
+//          RagdollApplyAnimationAsVelocity consumes). Joins with the
+//          ragdoll-sample/ragdoll-player lines by ent.
+//-----------------------------------------------------------------------------
+void C_HL2MPRagdoll::NeoDebugRagdollDump( C_HL2MP_Player *pPlayer, const matrix3x4_t *pDeltaBones0, const matrix3x4_t *pDeltaBones1, const matrix3x4_t *pCurrentBones, float boneDt, bool bSampledPlayerBones )
+{
+	if ( neo_debug_ragdoll.GetInt() < 1 )
+		return;
+
+	const Vector vecSrvOrg = GetInitialRagdollOrigin();
+	const Vector vecSrvVel = GetInitialRagdollVelocity();
+
+	// Root bone (bone 0) translations: m_flMatVal is row-major [row][col], col 3 = origin.
+	const Vector vecD0Root( pDeltaBones0[0].m_flMatVal[0][3], pDeltaBones0[0].m_flMatVal[1][3], pDeltaBones0[0].m_flMatVal[2][3] );
+	const Vector vecD1Root( pDeltaBones1[0].m_flMatVal[0][3], pDeltaBones1[0].m_flMatVal[1][3], pDeltaBones1[0].m_flMatVal[2][3] );
+	const Vector vecCurRoot( pCurrentBones[0].m_flMatVal[0][3], pCurrentBones[0].m_flMatVal[1][3], pCurrentBones[0].m_flMatVal[2][3] );
+
+	// Root velocity implied by the delta window (what the bones' linear motion averages to).
+	Vector vecRootVel = ( vecD1Root - vecD0Root ) / boneDt;
+
+	// Placement error vs the server death origin and (if known) the player's rendered origin.
+	float flCurVsSrv = ( vecCurRoot - vecSrvOrg ).Length();
+	float flCurVsRender = -1.0f;
+	if ( pPlayer )
+		flCurVsRender = ( vecCurRoot - pPlayer->GetRenderOrigin() ).Length();
+
+	// Per-bone velocity stats over the delta window (worst offender = flung-bone candidate).
+	float flMaxVel = 0.0f;
+	int iMaxVelBone = -1;
+	CStudioHdr *pHdr = GetModelPtr();
+	int nBones = pHdr ? pHdr->numbones() : 0;
+	for ( int i = 0; i < nBones; i++ )
+	{
+		Vector vecVel;
+		AngularImpulse angVel;
+		CalcBoneDerivatives( vecVel, angVel, pDeltaBones0[i], pDeltaBones1[i], boneDt );
+		float flVel = vecVel.Length();
+		if ( flVel > flMaxVel )
+		{
+			flMaxVel = flVel;
+			iMaxVelBone = i;
+		}
+	}
+
+	const Vector vecMyOrg = GetLocalOrigin();
+	const Vector vecMyAbs = GetAbsOrigin();
+
+	Msg( "ragdoll-create: ent=%d t=%.3f sync=%.3f lastpkt=%.3f | sampled=%d | srvOrg=(%.1f %.1f %.1f) srvVel=(%.1f %.1f %.1f) | d0=(%.1f %.1f %.1f) d1=(%.1f %.1f %.1f) cur=(%.1f %.1f %.1f) | rootVel=(%.1f %.1f %.1f) | curVsSrv=%.1f curVsRender=%.1f | maxVel=%.1f@%d/%d | myOrg=(%.1f %.1f %.1f) myAbs=(%.1f %.1f %.1f)\n",
+		entindex(), gpGlobals->curtime, PhysGetSyncCreateTime(), g_flLastPacketTimestamp,
+		bSampledPlayerBones ? 1 : 0,
+		vecSrvOrg.x, vecSrvOrg.y, vecSrvOrg.z,
+		vecSrvVel.x, vecSrvVel.y, vecSrvVel.z,
+		vecD0Root.x, vecD0Root.y, vecD0Root.z,
+		vecD1Root.x, vecD1Root.y, vecD1Root.z,
+		vecCurRoot.x, vecCurRoot.y, vecCurRoot.z,
+		vecRootVel.x, vecRootVel.y, vecRootVel.z,
+		flCurVsSrv, flCurVsRender,
+		flMaxVel, iMaxVelBone, nBones,
+		vecMyOrg.x, vecMyOrg.y, vecMyOrg.z,
+		vecMyAbs.x, vecMyAbs.y, vecMyAbs.z );
+}
+#endif // NEO
 
 
 void C_HL2MPRagdoll::OnDataChanged( DataUpdateType_t type )
@@ -1568,6 +1681,148 @@ void C_HL2MP_Player::UpdateClientSideAnimation()
 
 	BaseClass::UpdateClientSideAnimation();
 }
+
+#ifdef NEO
+//-----------------------------------------------------------------------------
+// Purpose: Append the origin interpolation history (index 0 = newest) as
+//          "(x y z)@t" tokens for the ragdoll-creation dumps.
+//-----------------------------------------------------------------------------
+static void NeoDebugFormatOriginHistory( CInterpolatedVar< Vector > &ivOrigin, char *szBuf, int nBufSize )
+{
+	int cch = 0;
+	szBuf[ 0 ] = '\0';
+
+	for ( int i = 0; i < 6; i++ )
+	{
+		if ( !ivOrigin.IsValidIndex( i ) )
+			break;
+
+		float flT = 0.0f;
+		const Vector *pV = ivOrigin.GetHistoryValue( i, flT );
+		if ( !pV )
+			break;
+
+		char szEntry[ 64 ];
+		Q_snprintf( szEntry, sizeof( szEntry ), "%s(%.1f %.1f %.1f)@%.3f", ( i == 0 ) ? "" : " ", pV->x, pV->y, pV->z, flT );
+
+		int nLen = Q_strlen( szEntry );
+		if ( cch + nLen >= nBufSize - 1 )
+			break;
+
+		strncat( szBuf, szEntry, nBufSize - cch - 1 );
+		cch += nLen;
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: NEO debug (neo_debug_ragdoll >= 1). Per-sample hook fired from
+//          C_BaseAnimating::GetRagdollInitBoneArrays while the player's death
+//          bones are sampled (curtime-boneDt / curtime / PhysGetSyncCreateTime
+//          or the bone cache). Dumps the interpolated state in effect at each
+//          sample - this is what the ragdoll's placement and velocity are
+//          derived from. stage: d0/d1/cur/cache.
+//-----------------------------------------------------------------------------
+void C_HL2MP_Player::NeoDebugRagdollBoneSample( int nStage, const matrix3x4_t *pBones, float flSampleTime )
+{
+	if ( neo_debug_ragdoll.GetInt() < 1 )
+		return;
+
+	static const char *szStageNames[] = { "d0", "d1", "cur", "cache" };
+	const char *szStage = ( nStage >= 0 && nStage < 4 ) ? szStageNames[ nStage ] : "?";
+
+	CInterpolatedVar< Vector > &ivOrigin = GetOriginInterpolator();
+
+	char szHist[ 280 ];
+	NeoDebugFormatOriginHistory( ivOrigin, szHist, sizeof( szHist ) );
+
+	const Vector *pNetOrg = ivOrigin.GetLastNetworkedValue();
+	float flNetOrgTime = ivOrigin.GetLastNetworkedTime();
+	char szNet[ 48 ];
+	if ( pNetOrg )
+		Q_snprintf( szNet, sizeof( szNet ), "(%.1f %.1f %.1f)@%.3f", pNetOrg->x, pNetOrg->y, pNetOrg->z, flNetOrgTime );
+	else
+		Q_snprintf( szNet, sizeof( szNet ), "(none)@%.3f", flNetOrgTime );
+
+	// Root bone (bone 0) translation: m_flMatVal is row-major [row][col], col 3 = origin.
+	const Vector vecRoot( pBones[0].m_flMatVal[0][3], pBones[0].m_flMatVal[1][3], pBones[0].m_flMatVal[2][3] );
+	const Vector vecLocalOrg = GetLocalOrigin();
+	const Vector vecAbsOrg = GetAbsOrigin();
+	const Vector vecRenderOrg = GetRenderOrigin();
+
+	Vector vecVel( 0.0f, 0.0f, 0.0f );
+	EstimateAbsVelocity( vecVel );
+
+	int iAimPose = m_PlayerAnimState ? m_PlayerAnimState->NeoDebugGetAimYawPoseParamIndex() : -1;
+	float flAimRaw = ( iAimPose >= 0 ) ? GetPoseParameter( iAimPose ) : 0.0f;
+
+	Msg( "ragdoll-sample: ent=%d stage=%s(%d) t=%.3f cur=%.3f | org=(%.1f %.1f %.1f) abs=(%.1f %.1f %.1f) render=(%.1f %.1f %.1f) | root=(%.1f %.1f %.1f) | vel=(%.1f %.1f %.1f) | cyc=%.3f seq=%d aim=%.3f | net=%s | hist %s | dorm=%d nointerp=%d inlist=%d amt=%.3f\n",
+		entindex(), szStage, nStage, flSampleTime, gpGlobals->curtime,
+		vecLocalOrg.x, vecLocalOrg.y, vecLocalOrg.z,
+		vecAbsOrg.x, vecAbsOrg.y, vecAbsOrg.z,
+		vecRenderOrg.x, vecRenderOrg.y, vecRenderOrg.z,
+		vecRoot.x, vecRoot.y, vecRoot.z,
+		vecVel.x, vecVel.y, vecVel.z,
+		GetCycle(), GetSequence(), flAimRaw,
+		szNet, szHist,
+		IsDormant() ? 1 : 0, IsNoInterpolationFrame() ? 1 : 0,
+		( m_InterpolationListEntry != 0xFFFF ) ? 1 : 0,
+		GetInterpolationAmount( LATCH_SIMULATION_VAR ) );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: NEO debug (neo_debug_ragdoll >= 1). Player-side dump at ragdoll
+//          creation, called from C_HL2MPRagdoll::CreateHL2MPRagdoll right
+//          after GetRagdollInitBoneArrays has sampled the death bones.
+//          Joins (by ent/t) with the ragdoll-sample lines and the
+//          ragdoll-side ragdoll-create/ragdoll-mom lines.
+//-----------------------------------------------------------------------------
+void C_HL2MP_Player::NeoDebugRagdollPlayerDump()
+{
+	if ( neo_debug_ragdoll.GetInt() < 1 )
+		return;
+
+	CInterpolatedVar< Vector > &ivOrigin = GetOriginInterpolator();
+
+	char szHist[ 280 ];
+	NeoDebugFormatOriginHistory( ivOrigin, szHist, sizeof( szHist ) );
+
+	const Vector *pNetOrg = ivOrigin.GetLastNetworkedValue();
+	float flNetOrgTime = ivOrigin.GetLastNetworkedTime();
+	char szNet[ 48 ];
+	if ( pNetOrg )
+		Q_snprintf( szNet, sizeof( szNet ), "(%.1f %.1f %.1f)@%.3f", pNetOrg->x, pNetOrg->y, pNetOrg->z, flNetOrgTime );
+	else
+		Q_snprintf( szNet, sizeof( szNet ), "(none)@%.3f", flNetOrgTime );
+
+	const Vector vecLocalOrg = GetLocalOrigin();
+	const Vector vecAbsOrg = GetAbsOrigin();
+	const Vector vecRenderOrg = GetRenderOrigin();
+
+	Vector vecVel( 0.0f, 0.0f, 0.0f );
+	EstimateAbsVelocity( vecVel );
+
+	QAngle angLocal = GetLocalAngles();
+
+	int iAimPose = m_PlayerAnimState ? m_PlayerAnimState->NeoDebugGetAimYawPoseParamIndex() : -1;
+	float flAimRaw = ( iAimPose >= 0 ) ? GetPoseParameter( iAimPose ) : 0.0f;
+
+	// NOTE: m_bClientSideAnimation is private in C_BaseAnimating with no accessor; it is always
+	// set for players, so it carries no diagnostic value here and is omitted.
+	Msg( "ragdoll-player: ent=%d t=%.3f lastpkt=%.3f | org=(%.1f %.1f %.1f) abs=(%.1f %.1f %.1f) render=(%.1f %.1f %.1f) | vel=(%.1f %.1f %.1f) la=(%.2f %.2f %.2f) | cyc=%.3f seq=%d rate=%.2f animt=%.3f aim=%.3f | net=%s | hist %s | dorm=%d nointerp=%d inlist=%d amt=%.3f death=%.3f\n",
+		entindex(), gpGlobals->curtime, g_flLastPacketTimestamp,
+		vecLocalOrg.x, vecLocalOrg.y, vecLocalOrg.z,
+		vecAbsOrg.x, vecAbsOrg.y, vecAbsOrg.z,
+		vecRenderOrg.x, vecRenderOrg.y, vecRenderOrg.z,
+		vecVel.x, vecVel.y, vecVel.z,
+		angLocal[ YAW ], angLocal[ PITCH ], angLocal[ ROLL ],
+		GetCycle(), GetSequence(), GetPlaybackRate(), m_flAnimTime, flAimRaw,
+		szNet, szHist,
+		IsDormant() ? 1 : 0, IsNoInterpolationFrame() ? 1 : 0,
+		( m_InterpolationListEntry != 0xFFFF ) ? 1 : 0,
+		GetInterpolationAmount( LATCH_SIMULATION_VAR ),
+		GetDeathTime() );
+}
+#endif // NEO
 
 // TODO (nullsystem): 2025-02-18 SOURCE SDK 2013 CHECK
 

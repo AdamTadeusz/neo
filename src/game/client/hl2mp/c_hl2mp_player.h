@@ -138,6 +138,16 @@ public:
 	virtual void PostThink( void );
 
 	virtual void					UpdateClientSideAnimation();
+#ifdef NEO
+	void							NeoDebugDrawDump( int flags );
+	// NEO debug: ragdoll-creation instrumentation (neo_debug_ragdoll >= 1). The per-sample hook is
+	// fired by C_BaseAnimating::GetRagdollInitBoneArrays while the player's death bones are sampled
+	// (curtime-boneDt / curtime / PhysGetSyncCreateTime or the bone cache); it dumps the interpolated
+	// state in effect at each sample plus the origin interpolation history. NeoDebugRagdollPlayerDump
+	// reports the player state after sampling, for joining with C_HL2MPRagdoll::NeoDebugRagdollDump.
+	virtual void					NeoDebugRagdollBoneSample( int nStage, const matrix3x4_t *pBones, float flSampleTime ) override;
+	void							NeoDebugRagdollPlayerDump();
+#endif
 	void DoAnimationEvent( PlayerAnimEvent_t event, int nData = 0 );
 	virtual void CalculateIKLocks( float currentTime );
 
@@ -228,6 +238,11 @@ private:
 
 	void Interp_Copy( C_BaseAnimatingOverlay *pDestinationEntity );
 	void CreateHL2MPRagdoll( void );
+#ifdef NEO
+	// NEO debug: ragdoll-creation dump (neo_debug_ragdoll >= 1): server death state vs bone-array
+	// placement/velocity analysis. Called from CreateHL2MPRagdoll right after GetRagdollInitBoneArrays.
+	void							NeoDebugRagdollDump( C_HL2MP_Player *pPlayer, const matrix3x4_t *pDeltaBones0, const matrix3x4_t *pDeltaBones1, const matrix3x4_t *pCurrentBones, float boneDt, bool bSampledPlayerBones );
+#endif
 
 private:
 

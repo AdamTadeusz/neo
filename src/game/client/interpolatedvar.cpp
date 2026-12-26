@@ -28,3 +28,6 @@ float g_flLastPacketTimestamp = 0;
 
 ConVar cl_extrapolate_amount( "cl_extrapolate_amount", "0.25", FCVAR_CHEAT, "Set how many seconds the client will extrapolate entities for." );
 
+ConVar neo_debug_ragdoll( "neo_debug_ragdoll", "0", FCVAR_CHEAT,
+	"1=dump player ragdoll creation: per-sample interpolation state during bone sampling, bone arrays vs server death state, momentum-correction internals." );
+
