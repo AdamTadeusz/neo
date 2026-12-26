@@ -154,6 +154,12 @@ const unsigned int FCLIENTANIM_SEQUENCE_CYCLE = 0x00000001;
 
 static CUtlVector< clientanimating_t >	g_ClientSideAnimationList;
 
+#ifdef NEO
+// NEO debug: render-frame phase marker (see c_baseanimating.h); written by OnRenderStart in
+// cdll_client_int.cpp, read by the jitter dumps.
+int g_neoDebugJitterPhase = 0;
+#endif
+
 BEGIN_RECV_TABLE_NOBASE( C_BaseAnimating, DT_ServerAnimationData )
 	RecvPropFloat(RECVINFO(m_flCycle)),
 END_RECV_TABLE()
@@ -927,7 +933,26 @@ void C_BaseAnimating::AddBaseAnimatingInterpolatedVars()
 #else
 	AddVar( m_flEncodedController, &m_iv_flEncodedController, LATCH_ANIMATION_VAR, true );
 #endif
+#ifdef NEO
+	// NEO FIX (jitter): for client-side animated entities the pose parameters are written every
+	// frame by the client animstate, and players never receive them over the network (see the
+	// SendPropExclude list in hl2mp_player.cpp). Left in the auto-interpolated set, the per-frame
+	// latch (OnLatchInterpolatedVariables from UpdateClientSideAnimation) feeds
+	// InterpolateServerEntities a history of client-written samples, and Interpolate() then
+	// overwrites m_flPoseParameter with a lerp of samples from ~cl_interp seconds ago. Any bone
+	// setup between that overwrite and the next animstate update (e.g. the first attachment-mask
+	// SetupBones of the frame, which runs in view->OnRenderStart before UpdateClientSideAnimations)
+	// bakes the stale pose into the bone cache; rendering then reuses those cached bones (CACHEHIT)
+	// and the torso snaps by the twist accumulated over the interpolation window - scales with
+	// cl_interp_ratio, worst during fast torso-twist changes. m_flCycle below is excluded for the
+	// same reason; pose parameters are client-owned animation state and get the same treatment.
+	int poseFlags = LATCH_ANIMATION_VAR;
+	if ( m_bClientSideAnimation )
+		poseFlags |= EXCLUDE_AUTO_INTERPOLATE;
+	AddVar( m_flPoseParameter, &m_iv_flPoseParameter, poseFlags, true );
+#else
 	AddVar( m_flPoseParameter, &m_iv_flPoseParameter, LATCH_ANIMATION_VAR, true );
+#endif // NEO
 	
 	int flags = LATCH_ANIMATION_VAR;
 	if ( m_bClientSideAnimation )
@@ -2980,6 +3005,34 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 	m_iMostRecentModelBoneCounter = g_iModelBoneCounter;
 
 	// Have we cached off all bones meeting the flag set?
+#ifdef NEO
+	// Jitter investigation (neo_debug_jitter >= 3): timeline of every bone-setup request for
+	// the debugged entity - when in the frame it happens (MAIN vs threaded THR), whether bones
+	// are recomputed from the current pose (RECOMP) or reused from cache (CACHEHIT), and the
+	// pose/render values consumed. Correlate with the jitter-draw / jitter dumps by frame.
+	if ( neo_debug_jitter.GetInt() >= 3 )
+	{
+		int dbgFilterEnt = neo_debug_jitter_ent.GetInt();
+		if ( ( dbgFilterEnt >= 0 && entindex() == dbgFilterEnt ) ||
+			 ( dbgFilterEnt < 0 && FClassnameIs( this, "player" ) ) )
+		{
+			bool bDbgRecompute = ( ( m_BoneAccessor.GetReadableBones() & boneMask ) != boneMask );
+			const QAngle& dbgAngRender = GetRenderAngles();
+			CStudioHdr* dbgHdr = GetModelPtr();
+			int dbgNumPose = dbgHdr ? dbgHdr->GetNumPoseParameters() : 0;
+			if ( dbgNumPose > 8 )
+				dbgNumPose = 8;
+			Msg( "jitter-bones: ent=%d t=%.3f frame=%d phase=%d %s %s mask=%x render=%.2f pose=",
+				entindex(), gpGlobals->curtime, gpGlobals->framecount, g_neoDebugJitterPhase,
+				g_bInThreadedBoneSetup ? "THR" : "MAIN",
+				bDbgRecompute ? "RECOMP" : "CACHEHIT",
+				boneMask, dbgAngRender[ YAW ] );
+			for ( int dbgI = 0; dbgI < dbgNumPose; dbgI++ )
+				Msg( "%.3f ", m_flPoseParameter[dbgI] );
+			Msg( "\n" );
+		}
+	}
+#endif
 	if( ( m_BoneAccessor.GetReadableBones() & boneMask ) != boneMask )
 	{
 		MDLCACHE_CRITICAL_SECTION();
@@ -6580,6 +6633,29 @@ void C_BaseAnimating::RemoveFromClientSideAnimationList( bool bBeingDestroyed /*
 
 
 // static method
+#ifdef NEO
+void C_BaseAnimating::NeoDebugJitterPoseSnap( const char *szTag )
+{
+	if ( neo_debug_jitter.GetInt() < 3 )
+		return;
+
+	int filterEnt = neo_debug_jitter_ent.GetInt();
+	if ( filterEnt >= 0 && filterEnt != entindex() )
+		return;
+
+	CStudioHdr *hdr = GetModelPtr();
+	int numPose = hdr ? hdr->GetNumPoseParameters() : 0;
+	if ( numPose > 8 )
+		numPose = 8;
+
+	Msg( "jitter-anim: ent=%d t=%.3f frame=%d phase=%d %s pose=",
+		entindex(), gpGlobals->curtime, gpGlobals->framecount, g_neoDebugJitterPhase, szTag );
+	for ( int i = 0; i < numPose; i++ )
+		Msg( "%.3f ", m_flPoseParameter[i] );
+	Msg( "\n" );
+}
+#endif
+
 void C_BaseAnimating::UpdateClientSideAnimations()
 {
 	VPROF_BUDGET( "UpdateClientSideAnimations", VPROF_BUDGETGROUP_CLIENT_ANIMATION );
@@ -6591,7 +6667,16 @@ void C_BaseAnimating::UpdateClientSideAnimations()
 		if ( !(anim.flags & FCLIENTANIM_SEQUENCE_CYCLE) )
 			continue;
 		Assert( anim.pAnimating );
+#ifdef NEO
+		// Jitter investigation: bracket this entity's animstate update with pose snapshots so the
+		// per-frame animstate pose writes line up with the bone-setup timeline (jitter-bones) and
+		// the draw dump (jitter-draw). Self-gating on neo_debug_jitter.
+		anim.pAnimating->NeoDebugJitterPoseSnap( "pre " );
+#endif
 		anim.pAnimating->UpdateClientSideAnimation();
+#ifdef NEO
+		anim.pAnimating->NeoDebugJitterPoseSnap( "post" );
+#endif
 	}
 }
 

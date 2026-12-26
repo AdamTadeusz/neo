@@ -55,6 +55,9 @@ CMultiPlayerAnimState::CMultiPlayerAnimState( CBasePlayer *pPlayer, MultiPlayerM
 	m_bPoseParameterInit = false;
 	m_PoseParameterData.Init();
 	m_DebugAnimData.Init();
+#ifdef NEO
+	m_dbgJitterWriteFrame = -1;
+#endif
 
 	m_pPlayer = NULL;
 	m_angRender.Init();
@@ -860,6 +863,21 @@ void CMultiPlayerAnimState::ShowDebugInfo( void )
 		DebugShowAnimStateForPlayer( GetBasePlayer()->IsServer() );
 	}
 }
+
+#ifdef NEO
+void CMultiPlayerAnimState::NeoDebugGetState( float& flEyeYaw, float& flGoalFeetYaw, float& flCurrentFeetYaw, float& flRenderYaw,
+	float& flEstimateYaw, float& flAimYaw, float& flAimPitch, Vector2D& vecMoveYaw ) const
+{
+	flEyeYaw = m_flEyeYaw;
+	flGoalFeetYaw = m_flGoalFeetYaw;
+	flCurrentFeetYaw = m_flCurrentFeetYaw;
+	flRenderYaw = m_angRender[ YAW ];
+	flEstimateYaw = m_PoseParameterData.m_flEstimateYaw;
+	flAimYaw = m_DebugAnimData.m_flAimYaw;
+	flAimPitch = m_DebugAnimData.m_flAimPitch;
+	vecMoveYaw = m_DebugAnimData.m_vecMoveYaw;
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Cancel the current gesture and restart the main sequence.

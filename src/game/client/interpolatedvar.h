@@ -46,6 +46,14 @@
 // this global keeps the last known server packet tick (to avoid calling engine->GetLastTimestamp() all the time)
 extern float g_flLastPacketTimestamp;
 
+// NEO debug instrumentation for the remote-player animation jitter investigation.
+// neo_debug_jitter: 0 = off, 1 = warn when an interpolation sample is latched with a changetime
+//   older than the current history head (AddToHead would then flush the newer samples),
+//   2 = also emit per-frame player dumps (see C_HL2MP_Player::NeoDebugJitterDump).
+// neo_debug_jitter_ent: only dump this entindex at mode 2 (-1 = all players).
+extern ConVar neo_debug_jitter;
+extern ConVar neo_debug_jitter_ent;
+
 inline void Interpolation_SetLastPacketTimeStamp( float timestamp)
 {
 	Assert( timestamp > 0 );
@@ -495,6 +503,10 @@ public:
 	// Get the time of the oldest entry.
 	float GetOldestEntry();
 
+	// NEO debug: the raw value and network time of the most recent latched sample.
+	const Type*	GetLastNetworkedValue() const { return m_LastNetworkedValue; }
+	float		GetLastNetworkedTime() const { return m_LastNetworkedTime; }
+
 	// set a debug name (if not provided by constructor)
 	void	SetDebugName(const char *pName ) { m_pDebugName = pName; }
 	virtual void SetDebug( bool bDebug ) { m_bDebug = bDebug; }
@@ -645,6 +657,23 @@ inline bool CInterpolatedVarArrayBase<Type, IS_ARRAY>::NoteChanged( float change
 
 		Msg( "%s LatchChanged at %f changetime %f:  %s\n", GetDebugName(), gpGlobals->curtime, changetime, pDiffString );
 	}
+
+#ifdef NEO
+	// NEO debug: a sample older than the current head makes AddToHead(bFlushNewer) below flush
+	// the newer samples, leaving stale history at the head (suspected cause of the remote-player
+	// animation jitter). Warn instead of silently corrupting the history.
+	if ( neo_debug_jitter.GetInt() >= 1 && m_VarHistory.Count() )
+	{
+#if 0
+		float flHeadChangetime = m_VarHistory[ 0 ].changetime;
+		if ( ( flHeadChangetime + 0.0001f ) > changetime )
+		{
+			Msg( "jitter: %s out-of-order latch at %f: incoming changetime %f is older than head %f by %f\n",
+				GetDebugName(), gpGlobals->curtime, changetime, flHeadChangetime, flHeadChangetime - changetime );
+		}
+#endif
+	}
+#endif
 
 	AddToHead( changetime, m_pValue, true );
 

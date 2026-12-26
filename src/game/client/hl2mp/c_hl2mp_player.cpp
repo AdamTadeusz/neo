@@ -22,6 +22,7 @@
 #include "c_neo_player.h"
 #include "neo_player_shared.h"
 #include "in_main.h"
+#include "model_types.h"		// STUDIO_RENDER (draw-boundary jitter dump)
 #endif
 
 // Don't alias here
@@ -189,6 +190,12 @@ C_HL2MP_Player::C_HL2MP_Player() : m_PlayerAnimState( this ), m_iv_angEyeAngles(
 #endif
 #ifdef NEO
 	m_PlayerAnimState = CreateHL2MPPlayerAnimState( this );
+
+	m_dbgJitterPrevYaw = 0.0f;
+	m_dbgJitterPrevPitch = 0.0f;
+	m_dbgJitterLastMsgTime = 0.0f;
+	m_dbgJitterHasPrev = false;
+	m_dbgJitterDrawFrame = -1;
 #endif
 
 	m_blinkTimer.Invalidate();
@@ -421,6 +428,10 @@ int C_HL2MP_Player::DrawModel( int flags )
 {
 	if ( !m_bReadyToDraw )
 		return 0;
+
+#ifdef NEO
+	NeoDebugDrawDump( flags );
+#endif
 
     return BaseClass::DrawModel(flags);
 }
@@ -1566,8 +1577,235 @@ void C_HL2MP_Player::UpdateClientSideAnimation()
 	m_PlayerAnimState.Update();
 #endif
 
+#ifdef NEO
+	NeoDebugJitterDump();
+#endif
+
 	BaseClass::UpdateClientSideAnimation();
 }
+
+#ifdef NEO
+//-----------------------------------------------------------------------------
+// Purpose: Per-frame instrumentation for the remote-player animation jitter
+//          investigation (neo_debug_jitter 2). Dumps, for one player per frame:
+//          - the interpolated eye-angle output (what the animstate consumes),
+//          - the raw last-latched network sample + interpolation history head,
+//          - the animstate's yaw/pose values,
+//          - estimated velocity + local (network) angles.
+//          If the interp output regresses while net/history values stay monotonic,
+//          the interpolation pipeline is at fault; if interp is smooth but the
+//          animstate/render yaw regresses, the animstate is at fault.
+//-----------------------------------------------------------------------------
+void C_HL2MP_Player::NeoDebugJitterDump()
+{
+	if ( neo_debug_jitter.GetInt() < 2 )
+		return;
+
+	int filterEnt = neo_debug_jitter_ent.GetInt();
+	if ( filterEnt >= 0 && filterEnt != entindex() )
+		return;
+
+	if ( !m_PlayerAnimState )
+		return;
+
+	QAngle angEye = EyeAngles();
+
+	// Raw last-latched network sample.
+	const QAngle *pNet = m_iv_angEyeAngles.GetLastNetworkedValue();
+	float flNetTime = m_iv_angEyeAngles.GetLastNetworkedTime();
+
+	// Interpolation history: newest sample (head) and the one before it.
+	float flHeadTime = 0.0f, flOlderTime = 0.0f;
+	QAngle angHead( 0.0f, 0.0f, 0.0f ), angOlder( 0.0f, 0.0f, 0.0f );
+	if ( m_iv_angEyeAngles.IsValidIndex( 0 ) )
+	{
+		angHead = *m_iv_angEyeAngles.GetHistoryValue( 0, flHeadTime );
+	}
+	if ( m_iv_angEyeAngles.IsValidIndex( 1 ) )
+	{
+		angOlder = *m_iv_angEyeAngles.GetHistoryValue( 1, flOlderTime );
+	}
+
+	// Animstate state after this frame's Update().
+	float flEyeYaw = 0.0f, flGoalFeetYaw = 0.0f, flCurrentFeetYaw = 0.0f, flRenderYaw = 0.0f;
+	float flEstimateYaw = 0.0f, flAimYaw = 0.0f, flAimPitch = 0.0f;
+	Vector2D vecMoveYaw( 0.0f, 0.0f );
+	m_PlayerAnimState->NeoDebugGetState( flEyeYaw, flGoalFeetYaw, flCurrentFeetYaw, flRenderYaw,
+		flEstimateYaw, flAimYaw, flAimPitch, vecMoveYaw );
+
+	// Frame-to-frame delta of the interpolated output (negative yaw delta = moving backwards).
+	float flDYaw = 0.0f, flDPitch = 0.0f;
+	if ( m_dbgJitterHasPrev )
+	{
+		flDYaw = AngleNormalize( angEye[YAW] - m_dbgJitterPrevYaw );
+		flDPitch = angEye[PITCH] - m_dbgJitterPrevPitch;
+	}
+	m_dbgJitterPrevYaw = angEye[YAW];
+	m_dbgJitterPrevPitch = angEye[PITCH];
+	m_dbgJitterHasPrev = true;
+
+	// Did this entity receive a network message since the last dump?
+	float flMsgTime = GetLastMessageTime();
+	bool bPacket = ( flMsgTime != m_dbgJitterLastMsgTime );
+	m_dbgJitterLastMsgTime = flMsgTime;
+
+	Vector vecVel( 0.0f, 0.0f, 0.0f );
+	EstimateAbsVelocity( vecVel );
+
+	QAngle angLocal = GetLocalAngles();
+
+	char szNet[ 48 ];
+	if ( pNet )
+	{
+		Q_snprintf( szNet, sizeof( szNet ), "(%.2f %.2f)@%.3f", pNet[ YAW ], pNet[ PITCH ], flNetTime );
+	}
+	else
+	{
+		Q_snprintf( szNet, sizeof( szNet ), "(none)@%.3f", flNetTime );
+	}
+	
+#if 0	// Simple readout (superseded by the full readout below).
+	Msg( "jitter: ent=%d t=%.3f sim=%.3f pkt=%d eye=(%.2f %.2f) d=(%.2f %.2f) h0=(%.2f)@%.3f h1=(%.2f)@%.3f | anim eye=%.2f aim=%.2f\n",
+		entindex(), gpGlobals->curtime, GetSimulationTime(),
+		bPacket ? 1 : 0,
+		angEye[ YAW ], angEye[ PITCH ], flDYaw, flDPitch,
+		angHead[ YAW ], flHeadTime, angOlder[ YAW ], flOlderTime,
+		flEyeYaw, flAimYaw );
+#endif
+
+#if 1
+	Msg( "jitter: ent=%d t=%.3f sim=%.3f pred=%d pkt=%d inlist=%d amt=%.3f | eye=(%.2f %.2f) d=(%.2f %.2f) | net=%s h0=(%.2f)@%.3f h1=(%.2f)@%.3f | anim eye=%.2f goal=%.2f feet=%.2f render=%.2f aim=%.2f est=%.2f move=(%.2f %.2f) | vel=(%.1f %.1f %.1f) la=(%.2f %.2f %.2f)\n",
+		entindex(), gpGlobals->curtime, GetSimulationTime(),
+		prediction->InPrediction() ? 1 : 0,
+		bPacket ? 1 : 0,
+		( m_InterpolationListEntry != 0xFFFF ) ? 1 : 0,
+		GetInterpolationAmount( LATCH_SIMULATION_VAR ),
+		angEye[ YAW ], angEye[ PITCH ], flDYaw, flDPitch,
+		szNet,
+		angHead[ YAW ], flHeadTime, angOlder[ YAW ], flOlderTime,
+		flEyeYaw, flGoalFeetYaw, flCurrentFeetYaw, flRenderYaw, flAimYaw, flEstimateYaw, vecMoveYaw.x, vecMoveYaw.y,
+		vecVel.x, vecVel.y, vecVel.z,
+		angLocal[ YAW ], angLocal[ PITCH ], angLocal[ ROLL ] );
+#endif
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Draw-boundary instrumentation for the remote-player animation jitter
+//          investigation (neo_debug_jitter >= 3). Runs from C_HL2MP_Player::DrawModel
+//          (main render pass only, deduped to once per frame) and reports the exact
+//          values the studio system is about to consume:
+//            - render angles (the root/body transform) + interpolated eye angle,
+//            - the torso-twist (body_yaw) pose parameter denormalized back to DEGREES
+//              (m_flPoseParameter holds the model-normalized slot value; raw=%.4f logs
+//              it too), next to the animstate's intent. d_aim = stored - intended (deg).
+//            - wstamp: framecount of the animstate's last body_yaw write. If wstamp !=
+//              frame, the stored value is NOT from this frame's animstate update.
+//            - torso pitch, sequence/cycle/playback rate, and the encoded bone controller
+//              summary (ctrl_n/ctrl_max) - the one animation-affecting channel that IS
+//              networked for players (pose params/sequence/cycle are excluded from the
+//              player send table).
+//-----------------------------------------------------------------------------
+void C_HL2MP_Player::NeoDebugDrawDump( int flags )
+{
+	if ( neo_debug_jitter.GetInt() < 3 )
+		return;
+
+	// Main render pass only; DrawModel also runs for shadow/depth/etc. passes.
+	if ( !( flags & STUDIO_RENDER ) )
+		return;
+
+	int filterEnt = neo_debug_jitter_ent.GetInt();
+	if ( filterEnt >= 0 && filterEnt != entindex() )
+		return;
+
+	// Dedupe: one log per frame even if the entity is drawn in several render passes.
+	int frameCount = gpGlobals->framecount;
+	if ( m_dbgJitterDrawFrame == frameCount )
+		return;
+	m_dbgJitterDrawFrame = frameCount;
+
+	if ( !m_PlayerAnimState )
+		return;
+
+	// What the studio system will use for the root/body transform.
+	const QAngle& angRender = GetRenderAngles();
+
+	// The interpolated eye angle the animstate consumed this frame.
+	float flEyeYaw = m_angEyeAngles[ YAW ];
+
+	// The torso-twist pose parameter actually stored on the entity, denormalized to degrees
+	// (Studio_SetPoseParameter maps degrees into the parameter's [start..end] range).
+	int iAimYawPoseParam = m_PlayerAnimState->NeoDebugGetAimYawPoseParamIndex();
+	float flStoredAimRaw = ( iAimYawPoseParam >= 0 ) ? GetPoseParameter( iAimYawPoseParam ) : 0.0f;
+	float flStoredAimYaw = flStoredAimRaw;
+	if ( iAimYawPoseParam >= 0 )
+	{
+		float flMin = 0.0f, flMax = 1.0f;
+		if ( GetPoseParameterRange( iAimYawPoseParam, flMin, flMax ) && flMax > flMin )
+			flStoredAimYaw = flMin + flStoredAimRaw * ( flMax - flMin );
+	}
+
+	// Torso pitch, same treatment.
+	int iAimPitchPoseParam = m_PlayerAnimState->NeoDebugGetAimPitchPoseParamIndex();
+	float flStoredPitchRaw = ( iAimPitchPoseParam >= 0 ) ? GetPoseParameter( iAimPitchPoseParam ) : 0.0f;
+	float flStoredPitch = flStoredPitchRaw;
+	if ( iAimPitchPoseParam >= 0 )
+	{
+		float flMin = 0.0f, flMax = 1.0f;
+		if ( GetPoseParameterRange( iAimPitchPoseParam, flMin, flMax ) && flMax > flMin )
+			flStoredPitch = flMin + flStoredPitchRaw * ( flMax - flMin );
+	}
+
+	// The animstate's intent for this frame, for comparison.
+	float flAnimEyeYaw = 0.0f, flGoalFeetYaw = 0.0f, flCurrentFeetYaw = 0.0f, flRenderYaw = 0.0f;
+	float flEstimateYaw = 0.0f, flAnimAimYaw = 0.0f, flAnimAimPitch = 0.0f;
+	Vector2D vecMoveYaw( 0.0f, 0.0f );
+	m_PlayerAnimState->NeoDebugGetState( flAnimEyeYaw, flGoalFeetYaw, flCurrentFeetYaw, flRenderYaw,
+		flEstimateYaw, flAnimAimYaw, flAnimAimPitch, vecMoveYaw );
+
+	// Encoded bone controller summary (networked channel that can rotate bones in studio eval).
+	const float* pEncodedControllers = NeoDebugGetEncodedControllers();
+	int nCtrlNonZero = 0;
+	float flCtrlMax = 0.0f;
+	for ( int i = 0; i < MAXSTUDIOBONECTRLS; i++ )
+	{
+		if ( pEncodedControllers[i] != 0.0f )
+			nCtrlNonZero++;
+		float flAbs = (float)fabs( (double)pEncodedControllers[i] );
+		if ( flAbs > flCtrlMax )
+			flCtrlMax = flAbs;
+	}
+
+	// NEO debug: resolved indices of every animstate pose parameter + the raw value of every
+	// m_flPoseParameter slot, so each slot the studio system consumes can be identified by name
+	// (slot 0 was the flip-flopping one in jitter4.log).
+	CStudioHdr *pDbgHdr = GetModelPtr();
+	int iDbgNumPose = pDbgHdr ? pDbgHdr->GetNumPoseParameters() : 0;
+	if ( iDbgNumPose > 8 )
+		iDbgNumPose = 8;
+	char szDbgPose[ 96 ];
+	szDbgPose[ 0 ] = '\0';
+	int iDbgOff = 0;
+	for ( int iDbgI = 0; iDbgI < iDbgNumPose && iDbgOff < 88; iDbgI++ )
+	{
+		int iDbgWritten = Q_snprintf( szDbgPose + iDbgOff, sizeof( szDbgPose ) - iDbgOff, "%.3f ", GetPoseParameter( iDbgI ) );
+		iDbgOff += ( iDbgWritten > 0 ) ? iDbgWritten : 0;
+	}
+	int iDbgMoveX = -1, iDbgMoveY = -1, iDbgAimPitch = -1, iDbgAimYaw = -1, iDbgMoveYaw = -1, iDbgMoveScale = -1;
+	m_PlayerAnimState->NeoDebugGetPoseParamIndices( iDbgMoveX, iDbgMoveY, iDbgAimPitch, iDbgAimYaw, iDbgMoveYaw, iDbgMoveScale );
+
+	Msg( "jitter-draw: ent=%d t=%.3f frame=%d phase=%d | render=(%.2f %.2f %.2f) eye=%.2f | poseIdx=%d stored_aim=%.2f raw=%.4f anim_aim=%.2f feet=%.2f d_aim=%.2f | pitch=%.2f raw=%.4f anim_pitch=%.2f | idx=(%d %d %d %d %d %d) slots=%s| wstamp=%d seq=%d cycle=%.2f pr=%.2f | ctrl_n=%d ctrl_max=%.3f\n",
+		entindex(), gpGlobals->curtime, frameCount, g_neoDebugJitterPhase,
+		angRender[ YAW ], angRender[ PITCH ], angRender[ ROLL ],
+		flEyeYaw,
+		iAimYawPoseParam, flStoredAimYaw, flStoredAimRaw, flAnimAimYaw, flCurrentFeetYaw,
+		AngleNormalize( flStoredAimYaw - flAnimAimYaw ),
+		flStoredPitch, flStoredPitchRaw, flAnimAimPitch,
+		iDbgMoveX, iDbgMoveY, iDbgAimPitch, iDbgAimYaw, iDbgMoveYaw, iDbgMoveScale, szDbgPose,
+		m_PlayerAnimState->NeoDebugGetLastWriteFrame(), GetSequence(), GetCycle(), GetPlaybackRate(),
+		nCtrlNonZero, flCtrlMax );
+}
+#endif
 
 // TODO (nullsystem): 2025-02-18 SOURCE SDK 2013 CHECK
 

@@ -138,6 +138,13 @@ public:
 	virtual void PostThink( void );
 
 	virtual void					UpdateClientSideAnimation();
+#ifdef NEO
+	void							NeoDebugJitterDump();
+	// NEO debug: draw-boundary dump (neo_debug_jitter >= 3). Runs from DrawModel and reports the
+	// render angles / torso-twist pose parameter the studio system is about to consume, so the
+	// animstate intent (NeoDebugJitterDump) can be correlated against what actually gets drawn.
+	void							NeoDebugDrawDump( int flags );
+#endif
 	void DoAnimationEvent( PlayerAnimEvent_t event, int nData = 0 );
 	virtual void CalculateIKLocks( float currentTime );
 
@@ -153,6 +160,15 @@ private:
 	QAngle	m_angEyeAngles;
 
 	CInterpolatedVar< QAngle >	m_iv_angEyeAngles;
+
+#ifdef NEO
+	// neo_debug_jitter per-frame tracking.
+	float m_dbgJitterPrevYaw;
+	float m_dbgJitterPrevPitch;
+	float m_dbgJitterLastMsgTime;
+	bool m_dbgJitterHasPrev;
+	int m_dbgJitterDrawFrame; // framecount of the last NeoDebugDrawDump (dedupe multi-pass draws)
+#endif
 
 	EHANDLE	m_hRagdoll;
 

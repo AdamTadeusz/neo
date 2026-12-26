@@ -826,6 +826,11 @@ void CHL2MPPlayerAnimState::ComputePoseParam_AimYaw( CStudioHdr *pStudioHdr )
 	// Set the aim yaw and save.
 	GetBasePlayer()->SetPoseParameter( pStudioHdr, m_PoseParameterData.m_iAimYaw, flAimYaw );
 	m_DebugAnimData.m_flAimYaw	= flAimYaw;
+#ifdef NEO
+	// Stamp the frame of the last torso-twist write (jitter investigation; read client-side
+	// by C_HL2MP_Player::NeoDebugDrawDump to detect frames where the animstate skipped this write).
+	m_dbgJitterWriteFrame = gpGlobals->framecount;
+#endif
 
 	// Turn off a force aim yaw - either we have already updated or we don't need to.
 	m_bForceAimYaw = false;

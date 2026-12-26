@@ -2759,6 +2759,9 @@ void OnRenderStart()
 		C_BaseEntity::InterpolateServerEntities();
 	}
 
+	// NEO debug: render-frame phase marker for the jitter dumps (see c_baseanimating.h).
+	g_neoDebugJitterPhase = 1;
+
 	{
 		// vprof node for this bloc of math
 		VPROF( "OnRenderStart: dirty bone caches");
@@ -2777,6 +2780,8 @@ void OnRenderStart()
 		C_BaseEntity::MarkAimEntsDirty();
 	}
 
+	g_neoDebugJitterPhase = 2;
+
 	// Make sure the camera simulation happens before OnRenderStart, where it's used.
 	// NOTE: the only thing that happens in CAM_Think is thirdperson related code.
 	input->CAM_Think();
@@ -2787,9 +2792,13 @@ void OnRenderStart()
 	view->OnRenderStart();
 
 	RopeManager()->OnRenderStart();
-	
+
+	g_neoDebugJitterPhase = 3;
+
 	// This will place all entities in the correct position in world space and in the KD-tree
 	C_BaseAnimating::UpdateClientSideAnimations();
+
+	g_neoDebugJitterPhase = 4;
 
 	::partition->SuppressLists( PARTITION_ALL_CLIENT_EDICTS, false );
 
@@ -2811,6 +2820,8 @@ void OnRenderStart()
 	PhysicsSimulate();
 
 	C_BaseAnimating::ThreadedBoneSetup();
+
+	g_neoDebugJitterPhase = 5;
 
 	{
 		VPROF_("Client TempEnts", 0, VPROF_BUDGETGROUP_CLIENT_SIM, false, BUDGETFLAG_CLIENT);

@@ -193,6 +193,39 @@ public:
 
 	const QAngle &GetRenderAngles();
 
+#ifdef NEO
+	// NEO debug: snapshot of the angle/pose state for the jitter investigation
+	// (see C_HL2MP_Player::NeoDebugJitterDump).
+	void NeoDebugGetState( float& flEyeYaw, float& flGoalFeetYaw, float& flCurrentFeetYaw, float& flRenderYaw,
+		float& flEstimateYaw, float& flAimYaw, float& flAimPitch, Vector2D& vecMoveYaw ) const;
+
+	// NEO debug: index of the torso-twist (body_yaw) pose parameter on the model, or -1 if the
+	// animstate pose parameters have not been initialized yet. Used by the draw-boundary dump
+	// (C_HL2MP_Player::NeoDebugDrawDump) to read the value the studio system actually consumes.
+	int NeoDebugGetAimYawPoseParamIndex() const { return m_bPoseParameterInit ? m_PoseParameterData.m_iAimYaw : -1; }
+
+	// NEO debug: index of the torso-pitch (body_pitch) pose parameter, or -1 if not initialized.
+	int NeoDebugGetAimPitchPoseParamIndex() const { return m_bPoseParameterInit ? m_PoseParameterData.m_iAimPitch : -1; }
+
+	// NEO debug: gpGlobals->framecount of the last torso-twist (body_yaw) pose write. Lets the
+	// draw-boundary dump detect frames where the stored pose value is NOT from this frame's
+	// animstate update (animstate skipped the write path).
+	int NeoDebugGetLastWriteFrame() const { return m_dbgJitterWriteFrame; }
+
+	// NEO debug: resolved indices of every animstate pose parameter (move_x, move_y, body_pitch,
+	// body_yaw, move_yaw, move_scale); -1 when the model lacks the parameter or the indices are
+	// not resolved yet. Identifies all m_flPoseParameter slots in the dumps.
+	void NeoDebugGetPoseParamIndices( int& iMoveX, int& iMoveY, int& iAimPitch, int& iAimYaw, int& iMoveYaw, int& iMoveScale ) const
+	{
+		iMoveX		= m_bPoseParameterInit ? m_PoseParameterData.m_iMoveX : -1;
+		iMoveY		= m_bPoseParameterInit ? m_PoseParameterData.m_iMoveY : -1;
+		iAimPitch	= m_bPoseParameterInit ? m_PoseParameterData.m_iAimPitch : -1;
+		iAimYaw		= m_bPoseParameterInit ? m_PoseParameterData.m_iAimYaw : -1;
+		iMoveYaw	= m_bPoseParameterInit ? m_PoseParameterData.m_iMoveYaw : -1;
+		iMoveScale	= m_bPoseParameterInit ? m_PoseParameterData.m_iMoveScale : -1;
+	}
+#endif
+
 	virtual Activity TranslateActivity( Activity actDesired );
 
 	virtual void SetRunSpeed( float flSpeed ) { m_MovementData.m_flRunSpeed = flSpeed; }
@@ -315,6 +348,9 @@ protected:
 	bool						m_bPoseParameterInit;
 	MultiPlayerPoseData_t		m_PoseParameterData;
 	DebugPlayerAnimData_t		m_DebugAnimData;
+#ifdef NEO
+	int							m_dbgJitterWriteFrame;
+#endif
 
 	bool						m_bCurrentFeetYawInitialized;
 	float						m_flLastAnimationStateClearTime;

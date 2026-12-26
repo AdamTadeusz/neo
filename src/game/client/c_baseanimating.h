@@ -52,6 +52,15 @@ typedef unsigned short MDLHandle_t;
 
 extern ConVar vcollide_wireframe;
 
+#ifdef NEO
+// NEO debug: render-frame phase marker for the jitter investigation (set by OnRenderStart in
+// cdll_client_int.cpp, read by the jitter-bones/jitter-draw/jitter-anim dumps). Phases:
+// 0=frame entry, 1=after InterpolateServerEntities, 2=after bone-cache invalidation +
+// MarkAimEntsDirty, 3=after view->OnRenderStart, 4=after UpdateClientSideAnimations,
+// 5=after SimulateEntities/ThreadedBoneSetup.
+extern int g_neoDebugJitterPhase;
+#endif
+
 
 struct ClientModelRenderInfo_t : public ModelRenderInfo_t
 {
@@ -208,6 +217,17 @@ public:
 	float	GetPoseParameter( int iPoseParameter );
 
 	bool	GetPoseParameterRange( int iPoseParameter, float &minValue, float &maxValue );
+
+#ifdef NEO
+	// NEO debug: read access to the encoded bone controllers (jitter investigation;
+	// m_flEncodedController itself is private).
+	const float* NeoDebugGetEncodedControllers() const { return m_flEncodedController; }
+
+	// NEO debug: dump the raw pose parameters with a caller-supplied tag (jitter investigation;
+	// m_flPoseParameter itself is private). Used around the client-side animation update to
+	// bracket the per-frame animstate pose writes. Self-gates on neo_debug_jitter >= 3.
+	void NeoDebugJitterPoseSnap( const char *szTag );
+#endif
 
 	int		LookupBone( const char *szName );
 	void	GetBonePosition( int iBone, Vector &origin, QAngle &angles );
