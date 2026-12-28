@@ -183,15 +183,25 @@ void CNEOHud_FriendlyMarker::DrawPlayerForTeam(C_Team *team, const C_NEO_Player 
 	for (int i = 0; i < memberCount; ++i)
 	{
 		auto player = static_cast<C_NEO_Player *>(team->GetPlayer(i));
-		if (player && localPlayer->entindex() != player->entindex() && player->IsAlive())
+		if (!player || localPlayer->entindex() == player->entindex())
 		{
-			if (pTargetPlayer && player->entindex() == pTargetPlayer->entindex())
-			{
-				// NEO NOTE (nullsystem): Skip this if we're observing this player in first person
-				continue;
-			}
-			DrawPlayer(teamColour, player, localPlayer);
-		}		
+			continue;
+		}
+
+		// Keep the last alive marker position fresh while the player is alive, so that
+		// the marker can be rendered at the place they died once they die.
+		if (player->IsAlive())
+		{
+			UpdateLastAliveMarkerCache(player, localPlayer);
+		}
+
+		if (pTargetPlayer && player->entindex() == pTargetPlayer->entindex())
+		{
+			// NEO NOTE (nullsystem): Skip this if we're observing this player in first person
+			continue;
+		}
+
+		DrawPlayer(teamColour, player, localPlayer);
 	}
 }
 
@@ -199,7 +209,8 @@ void CNEOHud_FriendlyMarker::DrawPlayerForTeam(C_Team *team, const C_NEO_Player 
 extern ConVar glow_outline_effect_enable;
 #endif // GLOWS_ENABLE
 extern ConVar cl_neo_hud_health_mode;
-void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, const C_NEO_Player *localPlayer) const
+
+const FriendlyMarkerInfo *CNEOHud_FriendlyMarker::GetMarkerSettings(const C_NEO_Player *player, const C_NEO_Player *localPlayer) const
 {
 	NeoIFFMarkerOption markerUsedIndex = NEOIFFMARKER_OPTION_FRIENDLY;
 	if (localPlayer->IsObserver()){
@@ -223,9 +234,103 @@ void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, c
 #ifdef GLOWS_ENABLE
 	else if (glow_outline_effect_enable.GetBool()) { markerUsedIndex = NEOIFFMARKER_OPTION_FRIENDLY_XRAY; }	
 #endif //  GLOWS_ENABLE
-	const FriendlyMarkerInfo* settings = &m_szMarkerSettings[markerUsedIndex];
 
-	const Vector pos = player->GetAbsOrigin() + Vector(0, 0, player->GetPlayerMaxs().z + settings->iInitialOffset);
+	return &m_szMarkerSettings[markerUsedIndex];
+}
+
+void CNEOHud_FriendlyMarker::UpdateLastAliveMarkerCache(const C_NEO_Player *player, const C_NEO_Player *localPlayer) const
+{
+	if (!IsIndexIntoPlayerArrayValid(player->entindex()))
+	{
+		return;
+	}
+
+	const FriendlyMarkerInfo *settings = GetMarkerSettings(player, localPlayer);
+	const Vector origin = player->GetAbsOrigin();
+
+	LastAliveMarkerInfo &lastAlive = m_LastAliveMarkerCache[player->entindex()];
+	lastAlive.bValid = true;
+	lastAlive.iSerialNumber = player->GetRefEHandle().GetSerialNumber();
+	lastAlive.vecOrigin = origin;
+	lastAlive.vecMarkerPos = origin + Vector(0, 0, player->GetPlayerMaxs().z + settings->iInitialOffset);
+}
+
+const LastAliveMarkerInfo *CNEOHud_FriendlyMarker::GetLastAliveMarkerInfo(const C_NEO_Player *player) const
+{
+	if (!IsIndexIntoPlayerArrayValid(player->entindex()))
+	{
+		return nullptr;
+	}
+
+	const LastAliveMarkerInfo &lastAlive = m_LastAliveMarkerCache[player->entindex()];
+	// A differing serial number means the slot was recycled for a different player,
+	// so the cached position does not belong to this player.
+	if (!lastAlive.bValid || lastAlive.iSerialNumber != player->GetRefEHandle().GetSerialNumber())
+	{
+		return nullptr;
+	}
+
+	return &lastAlive;
+}
+
+void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, const C_NEO_Player *localPlayer) const
+{
+	const FriendlyMarkerInfo* settings = GetMarkerSettings(player, localPlayer);
+
+	const bool isAlive = player->IsAlive();
+	Vector pos;
+	Vector distanceOrigin;
+	// Multiplied into the marker's drawing colours, to drive the dead player transition.
+	float markerAlphaMultiplier = 1.0f;
+	if (isAlive)
+	{
+		distanceOrigin = player->GetAbsOrigin();
+		pos = distanceOrigin + Vector(0, 0, player->GetPlayerMaxs().z + settings->iInitialOffset);
+	}
+	else
+	{
+		// The player is dead: follow their ragdoll if it exists, so the marker stays with
+		// the corpse, otherwise fall back to the last position they were alive at.
+		const LastAliveMarkerInfo *lastAlive = GetLastAliveMarkerInfo(player);
+		if (C_BaseAnimating *pRagdoll = player->GetRagdollEntity())
+		{
+			// Track the head bone: it stays above the corpse as it moves about.
+			const int iHeadBone = pRagdoll->LookupBone("ValveBiped.Bip01_Head1");
+			if (iHeadBone != -1)
+			{
+				const matrix3x4_t &headTransform = pRagdoll->GetBoneForWrite(iHeadBone);
+				pos = Vector(headTransform.m_flMatVal[0][3], headTransform.m_flMatVal[1][3], headTransform.m_flMatVal[2][3]);
+			}
+			else
+			{
+				pos = pRagdoll->WorldSpaceCenter();
+			}
+			distanceOrigin = lastAlive ? lastAlive->vecOrigin : pRagdoll->GetAbsOrigin();
+		}
+		else if (lastAlive)
+		{
+			distanceOrigin = lastAlive->vecOrigin;
+			pos = lastAlive->vecMarkerPos;
+		}
+		else
+		{
+			// We've never seen this player alive and there's no ragdoll to follow.
+			return;
+		}
+
+		// Pulse the marker's alpha through the death transition, and switch its colour to
+		// a blend of the team colour and grey once the transition passes its invisible
+		// point, so the glow and the marker agree on where the corpse stands.
+		bool bDeadColour = false;
+		markerAlphaMultiplier = GetNeoDeadPlayerDrawTransition(player->GetDeathTime(), gpGlobals->curtime, bDeadColour);
+		if (bDeadColour)
+		{
+			float r, g, b;
+			GetNeoDeadPlayerColour(player->GetTeamNumber(), r, g, b);
+			teamColor = Color(static_cast<int>(r * 255.0f + 0.5f), static_cast<int>(g * 255.0f + 0.5f), static_cast<int>(b * 255.0f + 0.5f), 255);
+		}
+	}
+
 	int x, y;
 	if (!GetVectorInScreenSpace(pos, x, y, nullptr)) {
 		return;
@@ -264,10 +369,10 @@ void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, c
 		};
 
 	vgui::surface()->DrawSetTextFont(m_hFont);
-	vgui::surface()->DrawSetTextColor(teamColor);
+	vgui::surface()->DrawSetTextColor(FadeColour(teamColor, markerAlphaMultiplier));
 
 	if (settings->bShowDistance) {
-		const float flDistance = METERS_PER_INCH * player->GetAbsOrigin().DistTo(localPlayer->GetAbsOrigin());
+		const float flDistance = METERS_PER_INCH * distanceOrigin.DistTo(localPlayer->GetAbsOrigin());
 		if (settings->bVerboseDistance) {
 			V_snprintf(textASCII, MAX_MARKER_STRSIZE, "%s: %.0fm",
 				player->IsCarryingGhost() ? "GHOST DISTANCE" : "DISTANCE",
@@ -293,7 +398,7 @@ void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, c
 			vgui::surface()->DrawSetTexture(m_hNonStarTex);
 		}
 		
-		vgui::surface()->DrawSetColor(teamColor);
+		vgui::surface()->DrawSetColor(FadeColour(teamColor, markerAlphaMultiplier));
 		vgui::surface()->DrawTexturedRect(
 			x - (m_iIconWidth * settings->flSquadMarkerScale * 0.5),
 			y - m_iIconHeight * settings->flSquadMarkerScale,
@@ -308,20 +413,24 @@ void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, c
 		return;
 	}
 
-	vgui::surface()->DrawSetTextColor(FadeColour(teamColor, fadeTextMultiplier));
+	vgui::surface()->DrawSetTextColor(FadeColour(teamColor, fadeTextMultiplier * markerAlphaMultiplier));
 
 	if (settings->bShowHealth) {
 		int healthMode = cl_neo_hud_health_mode.GetInt();
-		V_snprintf(textASCII, MAX_MARKER_STRSIZE, healthMode ? "%dhp" : "%d%%", player->GetDisplayedHealth(healthMode));
+		// A dead player's health can be negative from overkill damage, so clamp it for display.
+		const int displayedHealth = Max(0, player->GetDisplayedHealth(healthMode));
+		V_snprintf(textASCII, MAX_MARKER_STRSIZE, healthMode ? "%dhp" : "%d%%", displayedHealth);
 		DisplayText(textASCII, y, MAX_MARKER_STRSIZE);
 		y -= textSize;
 	}
 
-	if (settings->bShowHealthBar) {
+	// A dead player's health bar is meaningless (their health is whatever it was when they
+	// died, often clamped to zero), so don't draw it at all.
+	if (settings->bShowHealthBar && isAlive) {
 		static constexpr int HEALTHBAR_WIDTH = 64;
 		static constexpr int HEALTHBAR_HEIGHT = 6;
 
-		int healthBarWidth = Ceil2Int(HEALTHBAR_WIDTH * Min((float)player->GetHealth() / player->GetMaxHealth(), 1.0f)); // Clamp in case someone forgot to set max health, or it hasn't been sent by the server yet.
+		int healthBarWidth = Ceil2Int(HEALTHBAR_WIDTH * Max(0.0f, Min((float)player->GetHealth() / player->GetMaxHealth(), 1.0f))); // Clamp in case someone forgot to set max health, or it hasn't been sent by the server yet, or the player is dead and their health went negative.
 		int healthBarYPos = y - HEALTHBAR_HEIGHT;
 		vgui::surface()->DrawSetColor(FadeColour(COLOR_WHITE, fadeTextMultiplier * 0.8));
 		vgui::surface()->DrawFilledRect(x - HEALTHBAR_WIDTH / 2, healthBarYPos, x - HEALTHBAR_WIDTH / 2 + healthBarWidth, healthBarYPos + HEALTHBAR_HEIGHT);
@@ -344,7 +453,7 @@ void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, c
 		y -= HEALTHBAR_HEIGHT;
 	}
 
-	vgui::surface()->DrawSetTextColor(FadeColour(teamColor, fadeTextMultiplier));
+	vgui::surface()->DrawSetTextColor(FadeColour(teamColor, fadeTextMultiplier * markerAlphaMultiplier));
 
 	if (settings->bShowName) {
 		auto playerName = player->GetPlayerNameWithTakeoverContext(player->entindex());

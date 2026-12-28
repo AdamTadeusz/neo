@@ -44,6 +44,72 @@
 extern ConVar weaponstay;
 #endif
 
+// Dead players' glows and IFF markers are coloured with a blend of their team colour and
+// grey, so that spectators who see both teams' corpses can tell which team each belongs to.
+void GetNeoDeadPlayerColour(int teamNumber, float &r, float &g, float &b)
+{
+	const Color teamColour = (teamNumber == TEAM_NSF) ? COLOR_NSF : COLOR_JINRAI;
+	constexpr float flTeamWeight = 0.5f;
+	constexpr float flGreyWeight = 1.0f - flTeamWeight;
+	r = (teamColour.r() * flTeamWeight + COLOR_GREY.r() * flGreyWeight) / 255.0f;
+	g = (teamColour.g() * flTeamWeight + COLOR_GREY.g() * flGreyWeight) / 255.0f;
+	b = (teamColour.b() * flTeamWeight + COLOR_GREY.b() * flGreyWeight) / 255.0f;
+}
+
+// Drives the dead player glow/marker transition, given the time the player died:
+// the alpha starts fully visible at the time of death and oscillates along a cosine
+// curve three times (between half and full opacity) in the team colour, then fades
+// back down to zero over a final fade-out. It stays at zero for flDeadColourHoldTime
+// seconds while the colour switches over to the team's dead colour, then fades back
+// up to full opacity over flDeadColourFadeInTime seconds. bDeadColour is set to true
+// once the colour has switched over.
+float GetNeoDeadPlayerDrawTransition(float flDeathTime, float flCurTime, bool &bDeadColour)
+{
+	constexpr float flOscillationTime = 3.f;
+	constexpr float flFinalOscillationTime = 0.5f;
+	// A full cosine oscillation would take 2 * M_PI_F seconds at a rate of 1 radian per
+	// second; these rates instead fit three oscillations into flOscillationTime seconds,
+	// and the final fade-out into flFinalOscillationTime seconds, landing the alpha
+	// exactly back at zero at the end of it.
+	constexpr float flOscillationRate = (6.0f * M_PI_F) / flOscillationTime;
+	constexpr float flFinalOscillationRate = (0.5f * M_PI_F) / flFinalOscillationTime;
+	constexpr float flDeadColourHoldTime = 1.0f;
+	constexpr float flDeadColourFadeInTime = 1.0f;
+
+	float flTimeSinceDeath = flCurTime - flDeathTime;
+	if (flTimeSinceDeath < 0.0f)
+	{
+		flTimeSinceDeath = 0.0f;
+	}
+
+	if (flTimeSinceDeath < flOscillationTime)
+	{
+		bDeadColour = false;
+		// The cosine oscillates between 1 and -1, so clamp the low end to keep the
+		// alpha within [0, 1].
+		/*const float flCosine = cos(flOscillationRate * flTimeSinceDeath);
+		return flCosine > 0.0f ? flCosine : 0.0f;*/
+		return 0.75 + 0.25 * cos(flOscillationRate * flTimeSinceDeath);
+	}
+	if (flTimeSinceDeath < flOscillationTime + flFinalOscillationTime)
+	{
+		// The colour is still the team colour until the alpha reaches zero.
+		bDeadColour = false;
+		flTimeSinceDeath -= flOscillationTime;
+		return cos(flFinalOscillationRate * flTimeSinceDeath);
+	}
+
+	bDeadColour = true;
+	const float flHoldEnd = flOscillationTime + flFinalOscillationTime + flDeadColourHoldTime;
+	if (flTimeSinceDeath < flHoldEnd)
+	{
+		return 0.0f;
+	}
+
+	const float flFadeIn = (flTimeSinceDeath - flHoldEnd) / flDeadColourFadeInTime;
+	return flFadeIn > 1.0f ? 1.0f : flFadeIn;
+}
+
 ConVar sv_neo_loopback_warmup_round("sv_neo_loopback_warmup_round", "0", FCVAR_REPLICATED, "Allow loopback server to do warmup rounds.", true, 0.0f, true, 1.0f);
 ConVar sv_neo_botsonly_warmup_round("sv_neo_botsonly_warmup_round", "0", FCVAR_REPLICATED, "Allow bots-only match to do warmup rounds.", true, 0.0f, true, 1.0f);
 ConVar sv_neo_warmup_round_time("sv_neo_warmup_round_time", "45", FCVAR_REPLICATED, "The warmup round time, in seconds.", true, 0.0f, false, 0.0f);

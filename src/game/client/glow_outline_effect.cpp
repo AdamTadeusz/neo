@@ -179,8 +179,13 @@ void CGlowObjectManager::RenderGlowModels( const CViewSetup *pSetup, int nSplitS
 		// DrawModel can call ForcedMaterialOverride also
 		g_pStudioRender->ForcedMaterialOverride(pMatGlowColor);
 #endif
+#ifdef NEO
+		render->SetBlend( m_GlowObjectDefinitions[i].GetGlowDrawAlpha() );
+		Vector vGlowColor = m_GlowObjectDefinitions[i].GetGlowDrawColor() * m_GlowObjectDefinitions[i].GetGlowDrawAlpha();
+#else
 		render->SetBlend( m_GlowObjectDefinitions[i].m_flGlowAlpha );
 		Vector vGlowColor = m_GlowObjectDefinitions[i].m_vGlowColor * m_GlowObjectDefinitions[i].m_flGlowAlpha;
+#endif
 		render->SetColorModulation( &vGlowColor[0] ); // This only sets rgb, not alpha
 
 		m_GlowObjectDefinitions[i].DrawModel();
@@ -494,16 +499,60 @@ void CGlowObjectManager::ApplyEntityGlowEffects( const CViewSetup *pSetup, int n
 	}
 }
 
+#ifdef NEO
+Vector CGlowObjectManager::GlowObjectDefinition_t::GetGlowDrawColor() const
+{
+	// Dead players' glows switch to a blend of their team colour and grey once the death
+	// transition has passed its invisible point, to match their IFF markers.
+	if (C_BaseEntity* pEntity = m_hEntity.Get())
+	{
+		if (pEntity->IsPlayer() && !pEntity->IsAlive())
+		{
+			bool bDeadColour = false;
+			GetNeoDeadPlayerDrawTransition(static_cast<C_BasePlayer *>(pEntity)->GetDeathTime(), gpGlobals->curtime, bDeadColour);
+			if (bDeadColour)
+			{
+				float r, g, b;
+				GetNeoDeadPlayerColour(static_cast<C_BasePlayer *>(pEntity)->GetTeamNumber(), r, g, b);
+				return Vector(r, g, b);
+			}
+		}
+	}
+	return m_vGlowColor;
+}
+
+float CGlowObjectManager::GlowObjectDefinition_t::GetGlowDrawAlpha() const
+{
+	// Dead players' glows pulse through the death transition, to match their IFF markers.
+	if (C_BaseEntity* pEntity = m_hEntity.Get())
+	{
+		if (pEntity->IsPlayer() && !pEntity->IsAlive())
+		{
+			bool bDeadColour = false;
+			const float flTransitionAlpha = GetNeoDeadPlayerDrawTransition(static_cast<C_BasePlayer *>(pEntity)->GetDeathTime(), gpGlobals->curtime, bDeadColour);
+			return m_flGlowAlpha * flTransitionAlpha;
+		}
+	}
+	return m_flGlowAlpha;
+}
+#endif // NEO
+
 void CGlowObjectManager::GlowObjectDefinition_t::DrawModel()
 {
-	if ( m_hEntity.Get() )
+#ifdef NEO
+	C_BaseEntity *pEntity = GetGlowDrawEntity();
+#else
+	C_BaseEntity *pEntity = m_hEntity.Get();
+#endif
+
+	if ( pEntity )
 	{
 #ifdef NEO
-		m_hEntity->DrawModel( STUDIO_RENDER | STUDIO_IGNORE_NEO_EFFECTS );
+		pEntity->DrawModel( STUDIO_RENDER | STUDIO_IGNORE_NEO_EFFECTS );
 #else
-		m_hEntity->DrawModel( STUDIO_RENDER );
+		pEntity->DrawModel( STUDIO_RENDER );
 #endif // NEO
-		C_BaseEntity *pAttachment = m_hEntity->FirstMoveChild();
+		C_BaseEntity *pAttachment = pEntity->FirstMoveChild();
 
 		while ( pAttachment != NULL )
 		{

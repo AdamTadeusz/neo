@@ -37,6 +37,19 @@
 // repurposes the mp_restartgame logic but without the HL2DM-style center print.
 constexpr float MAGIC_NEO_RESTART_THIS = 0xdaff;
 
+// Dead players' glows and IFF markers are coloured with a blend of their team colour and
+// grey, so that spectators who see both teams' corpses can tell which team each belongs to.
+void GetNeoDeadPlayerColour(int teamNumber, float &r, float &g, float &b);
+
+// Drives the dead player glow/marker transition, given the time the player died:
+// the alpha starts fully visible at the time of death and oscillates along a cosine
+// curve three times (between half and full opacity) in the team colour, then fades
+// back down to zero over a final fade-out. It stays at zero for flDeadColourHoldTime
+// seconds while the colour switches over to the team's dead colour, then fades back
+// up to full opacity over flDeadColourFadeInTime seconds. bDeadColour is set to true
+// once the colour has switched over.
+float GetNeoDeadPlayerDrawTransition(float flDeathTime, float flCurTime, bool &bDeadColour);
+
 class CNEOGameRulesProxy : public CHL2MPGameRulesProxy
 {
 public:

@@ -167,13 +167,32 @@ private:
 
 	struct GlowObjectDefinition_t
 	{
+#ifdef NEO
+		// Dead players are not drawn themselves, so their glow is drawn against their ragdoll instead
+		C_BaseEntity* GetGlowDrawEntity() const
+		{
+			C_BaseEntity* pEntity = m_hEntity.Get();
+			return pEntity ? pEntity->GetGlowTargetEntity() : nullptr;
+		}
+
+		// Dead players' glows fade out, switch to a blend of their team colour and grey,
+		// then fade back in, to match their IFF markers
+		Vector GetGlowDrawColor() const;
+		float GetGlowDrawAlpha() const;
+#endif
+
 		bool ShouldDraw( int nSlot ) const
 		{
-			return m_hEntity.Get() && 
+#ifdef NEO
+			C_BaseEntity* pEntity = GetGlowDrawEntity();
+#else
+			C_BaseEntity* pEntity = m_hEntity.Get();
+#endif
+			return pEntity && 
 				   ( m_nSplitScreenSlot == GLOW_FOR_ALL_SPLIT_SCREEN_SLOTS || m_nSplitScreenSlot == nSlot ) && 
 				   ( m_bRenderWhenOccluded || m_bRenderWhenUnoccluded ) && 
-				   m_hEntity->ShouldDraw() && 
-				   !m_hEntity->IsDormant();
+				   pEntity->ShouldDraw() && 
+				   !pEntity->IsDormant();
 		}
 		
 		bool IsUnused() const { return m_nNextFreeSlot != GlowObjectDefinition_t::ENTRY_IN_USE; }
