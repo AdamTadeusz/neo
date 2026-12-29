@@ -188,13 +188,6 @@ void CNEOHud_FriendlyMarker::DrawPlayerForTeam(C_Team *team, const C_NEO_Player 
 			continue;
 		}
 
-		// Keep the last alive marker position fresh while the player is alive, so that
-		// the marker can be rendered at the place they died once they die.
-		if (player->IsAlive())
-		{
-			UpdateLastAliveMarkerCache(player, localPlayer);
-		}
-
 		if (pTargetPlayer && player->entindex() == pTargetPlayer->entindex())
 		{
 			// NEO NOTE (nullsystem): Skip this if we're observing this player in first person
@@ -238,41 +231,6 @@ const FriendlyMarkerInfo *CNEOHud_FriendlyMarker::GetMarkerSettings(const C_NEO_
 	return &m_szMarkerSettings[markerUsedIndex];
 }
 
-void CNEOHud_FriendlyMarker::UpdateLastAliveMarkerCache(const C_NEO_Player *player, const C_NEO_Player *localPlayer) const
-{
-	if (!IsIndexIntoPlayerArrayValid(player->entindex()))
-	{
-		return;
-	}
-
-	const FriendlyMarkerInfo *settings = GetMarkerSettings(player, localPlayer);
-	const Vector origin = player->GetAbsOrigin();
-
-	LastAliveMarkerInfo &lastAlive = m_LastAliveMarkerCache[player->entindex()];
-	lastAlive.bValid = true;
-	lastAlive.iSerialNumber = player->GetRefEHandle().GetSerialNumber();
-	lastAlive.vecOrigin = origin;
-	lastAlive.vecMarkerPos = origin + Vector(0, 0, player->GetPlayerMaxs().z + settings->iInitialOffset);
-}
-
-const LastAliveMarkerInfo *CNEOHud_FriendlyMarker::GetLastAliveMarkerInfo(const C_NEO_Player *player) const
-{
-	if (!IsIndexIntoPlayerArrayValid(player->entindex()))
-	{
-		return nullptr;
-	}
-
-	const LastAliveMarkerInfo &lastAlive = m_LastAliveMarkerCache[player->entindex()];
-	// A differing serial number means the slot was recycled for a different player,
-	// so the cached position does not belong to this player.
-	if (!lastAlive.bValid || lastAlive.iSerialNumber != player->GetRefEHandle().GetSerialNumber())
-	{
-		return nullptr;
-	}
-
-	return &lastAlive;
-}
-
 void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, const C_NEO_Player *localPlayer) const
 {
 	const FriendlyMarkerInfo* settings = GetMarkerSettings(player, localPlayer);
@@ -289,9 +247,6 @@ void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, c
 	}
 	else
 	{
-		// The player is dead: follow their ragdoll if it exists, so the marker stays with
-		// the corpse, otherwise fall back to the last position they were alive at.
-		const LastAliveMarkerInfo *lastAlive = GetLastAliveMarkerInfo(player);
 		if (C_BaseAnimating *pRagdoll = player->GetRagdollEntity())
 		{
 			// Track the head bone: it stays above the corpse as it moves about.
@@ -305,16 +260,11 @@ void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, c
 			{
 				pos = pRagdoll->WorldSpaceCenter();
 			}
-			distanceOrigin = lastAlive ? lastAlive->vecOrigin : pRagdoll->GetAbsOrigin();
-		}
-		else if (lastAlive)
-		{
-			distanceOrigin = lastAlive->vecOrigin;
-			pos = lastAlive->vecMarkerPos;
+			distanceOrigin = pRagdoll->GetAbsOrigin();
 		}
 		else
 		{
-			// We've never seen this player alive and there's no ragdoll to follow.
+			// There's no ragdoll to follow.
 			return;
 		}
 
@@ -407,17 +357,14 @@ void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, c
 
 	vgui::surface()->DrawSetTextColor(FadeColour(teamColor, fadeTextMultiplier * markerAlphaMultiplier));
 
-	if (settings->bShowHealth) {
+	if (settings->bShowHealth && isAlive) {
 		int healthMode = cl_neo_hud_health_mode.GetInt();
-		// A dead player's health can be negative from overkill damage, so clamp it for display.
 		const int displayedHealth = Max(0, player->GetDisplayedHealth(healthMode));
 		V_snprintf(textASCII, MAX_MARKER_STRSIZE, healthMode ? "%dhp" : "%d%%", displayedHealth);
 		DisplayText(textASCII, y, MAX_MARKER_STRSIZE);
 		y -= textSize;
 	}
 
-	// A dead player's health bar is meaningless (their health is whatever it was when they
-	// died, often clamped to zero), so don't draw it at all.
 	if (settings->bShowHealthBar && isAlive) {
 		static constexpr int HEALTHBAR_WIDTH = 64;
 		static constexpr int HEALTHBAR_HEIGHT = 6;

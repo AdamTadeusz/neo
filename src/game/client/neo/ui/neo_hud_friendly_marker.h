@@ -47,16 +47,6 @@ struct FriendlyMarkerInfo
 	int iMaxNameLength;
 };
 
-// Remembers where a player's marker was while they were last alive, so that the IFF
-// marker can keep rendering at the place they died once they die.
-struct LastAliveMarkerInfo
-{
-	bool bValid = false;
-	int iSerialNumber = 0;
-	Vector vecOrigin = vec3_origin; // The player's origin while they were last alive
-	Vector vecMarkerPos = vec3_origin; // The marker's position while they were last alive (origin plus offset)
-};
-
 enum NeoIFFMarkerOption
 {
 	NEOIFFMARKER_OPTION_SQUAD = 0,
@@ -101,11 +91,6 @@ private:
 	static Color GetTeamColour(int team);
 
 	const FriendlyMarkerInfo *GetMarkerSettings(const C_NEO_Player *player, const C_NEO_Player *localPlayer) const;
-	void UpdateLastAliveMarkerCache(const C_NEO_Player *player, const C_NEO_Player *localPlayer) const;
-	const LastAliveMarkerInfo *GetLastAliveMarkerInfo(const C_NEO_Player *player) const;
-
-	// Last known marker positions of players while they were alive, indexed by entindex.
-	mutable LastAliveMarkerInfo m_LastAliveMarkerCache[MAX_PLAYERS_ARRAY_SAFE] = {};
 };
 
 bool ImportMarker(FriendlyMarkerInfo* crh, const char* pszSequence);
