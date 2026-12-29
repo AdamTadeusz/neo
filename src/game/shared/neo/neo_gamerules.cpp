@@ -5299,7 +5299,7 @@ void CNEORules::ReadyToggle(CNEO_Player *pNeoPlayer, const ReadyToggleFlags flag
 
 #endif
 
-void GetPlayerColor(CNEO_Player *pPlayer, Vector4D &color)
+void GetDeadPlayerColor(CNEO_Player *pPlayer, Vector4D &color)
 {
 	// alpha
 	float flTimeSinceDeath = gpGlobals->curtime - pPlayer->GetDeathTime();

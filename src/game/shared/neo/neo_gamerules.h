@@ -36,7 +36,7 @@
 constexpr float MAGIC_NEO_RESTART_THIS = 0xdaff;
 
 // Dead players' glows and IFF markers are coloured with a blend of their team color and dead color
-void GetPlayerColor(CNEO_Player *pPlayer, Vector4D &vColor);
+void GetDeadPlayerColor(CNEO_Player *pPlayer, Vector4D &vColor);
 
 class CNEOGameRulesProxy : public CHL2MPGameRulesProxy
 {

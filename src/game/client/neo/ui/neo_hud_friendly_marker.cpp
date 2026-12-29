@@ -269,7 +269,7 @@ void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, c
 		}
 
 		Vector4D vTeamColor;
-		GetPlayerColor(player, vTeamColor);
+		GetDeadPlayerColor(player, vTeamColor);
 		teamColor = Color(vTeamColor[0] * 255.f, vTeamColor[1] * 255.f, vTeamColor[2] * 255.f, vTeamColor[3] * 255.f);
 	}
 
@@ -328,7 +328,7 @@ void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, c
 		y -= textSize;
 	}
 
-	const bool unique = player->GetClass() == NEO_CLASS_JUGGERNAUT || player->GetClass() == NEO_CLASS_VIP;
+	const bool unique = isAlive && (player->GetClass() == NEO_CLASS_JUGGERNAUT || player->GetClass() == NEO_CLASS_VIP);
 	if (settings->bShowSquadMarker || unique) {
 		if (unique) {
 			vgui::surface()->DrawSetTexture(m_hUniqueTex);

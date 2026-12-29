@@ -506,7 +506,7 @@ Vector4D CGlowObjectManager::GlowObjectDefinition_t::GetGlowDrawColor() const
 		pEntity->IsPlayer() && !pEntity->IsAlive())
 	{
 		Vector4D color;
-		GetPlayerColor(static_cast<C_NEO_Player *>(pEntity), color);
+		GetDeadPlayerColor(static_cast<C_NEO_Player *>(pEntity), color);
 		return color;
 	}
 	return m_vGlowColor;
