@@ -85,6 +85,7 @@ extern ConVar replay_rendersetting_renderglow;
 #ifdef GLOWS_ENABLE
 CLIENTEFFECT_REGISTER_BEGIN(PrecachePostProcessingEffectsGlow)
 CLIENTEFFECT_MATERIAL("dev/glow_color")
+CLIENTEFFECT_MATERIAL("dev/glow_health_fill")
 CLIENTEFFECT_MATERIAL("dev/halo_add_to_screen")
 CLIENTEFFECT_MATERIAL("dev/halo_add_to_screen_outline")
 CLIENTEFFECT_MATERIAL("dev/halo_textured_add_to_screen")

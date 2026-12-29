@@ -431,6 +431,9 @@ enum NeoGlowStencilBits
 	NEO_GLOW_NOTOBSTRUCTED = 1 << 1,
 	NEO_GLOW_CLOAKED = 1 << 2,
 	NEO_GLOW_VIEWMODEL = 1 << 3,
+	// Marks the silhouette of a player whose health fill is being drawn; set and cleared
+	// per player around each fill so that overlapping players don't bleed into each other.
+	NEO_GLOW_HEALTH = 1 << 4,
 };
 #endif // GLOWS_ENABLE
 

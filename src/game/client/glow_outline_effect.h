@@ -179,6 +179,9 @@ private:
 
 	void RenderGlowModels( const CViewSetup *pSetup, int nSplitScreenSlot, CMatRenderContextPtr &pRenderContext );
 	void ApplyEntityGlowEffects( const CViewSetup *pSetup, int nSplitScreenSlot, CMatRenderContextPtr &pRenderContext, float flBloomScale, int x, int y, int w, int h );
+#ifdef NEO
+	void ApplyPlayerHealthFills( CMatRenderContextPtr &pRenderContext, int nSplitScreenSlot, int w, int h );
+#endif // NEO
 
 	struct GlowObjectDefinition_t
 	{
@@ -215,7 +218,7 @@ private:
 		}
 		
 		bool IsUnused() const { return m_nNextFreeSlot != GlowObjectDefinition_t::ENTRY_IN_USE; }
-		void DrawModel();
+		void DrawModel( bool bIncludeAttachments = true );
 
 		EHANDLE m_hEntity;
 #ifndef NEO
