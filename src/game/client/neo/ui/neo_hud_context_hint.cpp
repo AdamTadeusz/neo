@@ -155,7 +155,7 @@ void CNEOHud_ContextHint::UpdateStateForNeoHudElementDraw()
 		if (CBaseEntity *pUseEntity = pLocalNeoPlayer->FindUseEntity();
 			pUseEntity && (g_SmokeFogOverlayThermalOverride || g_SmokeFogOverlayAlpha < ITEM_DISCOVERY_SMOKE_THRESHOLD))
 		{
-			g_GlowObjectManager.SetUseItem(pUseEntity, Vector( 1.0f, 1.0f, 1.0f ), g_SmokeFogOverlayThermalOverride ? 1.0f : Max( 0.0f, 1.0f - g_SmokeFogOverlayAlpha), true, false);
+			g_GlowObjectManager.SetUseItem(pUseEntity, Vector4D( 1.0f, 1.0f, 1.0f, 1.0f ), g_SmokeFogOverlayThermalOverride ? 1.0f : Max( 0.0f, 1.0f - g_SmokeFogOverlayAlpha), true, false);
 			m_hUseEntity = pUseEntity;
 			
 			if (!cl_neo_hud_context_hint_show_object_interact_hint.GetBool())
@@ -266,7 +266,7 @@ void CNEOHud_ContextHint::UpdateStateForNeoHudElementDraw()
 					&& GameResources()->IsFakePlayer(pTargetPlayer->entindex())
 					&& NEORules()->IsTeamplay()	&& pTargetPlayer->GetTeamNumber() == pLocalNeoPlayer->GetTeamNumber())
 				{
-					Vector teamGlowColor { 1.f, 1.f, 1.f };
+					Vector4D teamGlowColor { 1.f, 1.f, 1.f, 1.f };
 					NEORules()->GetTeamGlowColor(pTargetPlayer->GetTeamNumber(), teamGlowColor[0], teamGlowColor[1], teamGlowColor[2]);
 					g_GlowObjectManager.SetUseItem(pTargetPlayer, teamGlowColor, g_SmokeFogOverlayThermalOverride ? 1.0f : Max(0.0f, 1.0f - g_SmokeFogOverlayAlpha), false, true);
 			

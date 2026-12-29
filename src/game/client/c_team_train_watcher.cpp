@@ -96,10 +96,11 @@ void C_TeamTrainWatcher::UpdateGlowEffect( void )
 		float r, g, b;
 #ifdef NEO
 		NEORules()->GetTeamGlowColor(GetTeamNumber(), r, g, b);
+		m_pGlowEffect = new CGlowObject( m_hGlowEnt, Vector4D( r, g, b, 1.f ), true );
 #else
 		TeamplayRoundBasedRules()->GetTeamGlowColor( GetTeamNumber(), r, g, b );
-#endif
 		m_pGlowEffect = new CGlowObject( m_hGlowEnt, Vector( r, g, b ), 1.0, true );
+#endif
 	}
 }
 

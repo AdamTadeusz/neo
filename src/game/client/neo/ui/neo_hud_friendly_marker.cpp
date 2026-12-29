@@ -318,17 +318,9 @@ void CNEOHud_FriendlyMarker::DrawPlayer(Color teamColor, C_NEO_Player *player, c
 			return;
 		}
 
-		// Pulse the marker's alpha through the death transition, and switch its colour to
-		// a blend of the team colour and grey once the transition passes its invisible
-		// point, so the glow and the marker agree on where the corpse stands.
-		bool bDeadColour = false;
-		markerAlphaMultiplier = GetNeoDeadPlayerDrawTransition(player->GetDeathTime(), gpGlobals->curtime, bDeadColour);
-		if (bDeadColour)
-		{
-			float r, g, b;
-			GetNeoDeadPlayerColour(player->GetTeamNumber(), r, g, b);
-			teamColor = Color(static_cast<int>(r * 255.0f + 0.5f), static_cast<int>(g * 255.0f + 0.5f), static_cast<int>(b * 255.0f + 0.5f), 255);
-		}
+		Vector4D vTeamColor;
+		GetPlayerColor(player, vTeamColor);
+		teamColor = Color(vTeamColor[0] * 255.f, vTeamColor[1] * 255.f, vTeamColor[2] * 255.f, vTeamColor[3] * 255.f);
 	}
 
 	int x, y;

@@ -180,8 +180,9 @@ void CGlowObjectManager::RenderGlowModels( const CViewSetup *pSetup, int nSplitS
 		g_pStudioRender->ForcedMaterialOverride(pMatGlowColor);
 #endif
 #ifdef NEO
-		render->SetBlend( m_GlowObjectDefinitions[i].GetGlowDrawAlpha() );
-		Vector vGlowColor = m_GlowObjectDefinitions[i].GetGlowDrawColor() * m_GlowObjectDefinitions[i].GetGlowDrawAlpha();
+		Vector4D vGlowColor = m_GlowObjectDefinitions[i].GetGlowDrawColor();
+		engine->Con_NPrintf(0, "%f", vGlowColor[3]);
+		render->SetBlend( vGlowColor[3] );
 #else
 		render->SetBlend( m_GlowObjectDefinitions[i].m_flGlowAlpha );
 		Vector vGlowColor = m_GlowObjectDefinitions[i].m_vGlowColor * m_GlowObjectDefinitions[i].m_flGlowAlpha;
@@ -500,40 +501,18 @@ void CGlowObjectManager::ApplyEntityGlowEffects( const CViewSetup *pSetup, int n
 }
 
 #ifdef NEO
-Vector CGlowObjectManager::GlowObjectDefinition_t::GetGlowDrawColor() const
+Vector4D CGlowObjectManager::GlowObjectDefinition_t::GetGlowDrawColor() const
 {
 	// Dead players' glows switch to a blend of their team colour and grey once the death
 	// transition has passed its invisible point, to match their IFF markers.
-	if (C_BaseEntity* pEntity = m_hEntity.Get())
+	if (C_BaseEntity* pEntity = m_hEntity.Get();
+		pEntity->IsPlayer() && !pEntity->IsAlive())
 	{
-		if (pEntity->IsPlayer() && !pEntity->IsAlive())
-		{
-			bool bDeadColour = false;
-			GetNeoDeadPlayerDrawTransition(static_cast<C_BasePlayer *>(pEntity)->GetDeathTime(), gpGlobals->curtime, bDeadColour);
-			if (bDeadColour)
-			{
-				float r, g, b;
-				GetNeoDeadPlayerColour(static_cast<C_BasePlayer *>(pEntity)->GetTeamNumber(), r, g, b);
-				return Vector(r, g, b);
-			}
-		}
+		Vector4D color;
+		GetPlayerColor(static_cast<C_NEO_Player *>(pEntity), color);
+		return color;
 	}
 	return m_vGlowColor;
-}
-
-float CGlowObjectManager::GlowObjectDefinition_t::GetGlowDrawAlpha() const
-{
-	// Dead players' glows pulse through the death transition, to match their IFF markers.
-	if (C_BaseEntity* pEntity = m_hEntity.Get())
-	{
-		if (pEntity->IsPlayer() && !pEntity->IsAlive())
-		{
-			bool bDeadColour = false;
-			const float flTransitionAlpha = GetNeoDeadPlayerDrawTransition(static_cast<C_BasePlayer *>(pEntity)->GetDeathTime(), gpGlobals->curtime, bDeadColour);
-			return m_flGlowAlpha * flTransitionAlpha;
-		}
-	}
-	return m_flGlowAlpha;
 }
 #endif // NEO
 

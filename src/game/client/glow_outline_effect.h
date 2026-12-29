@@ -35,7 +35,11 @@ public:
 	{
 	}
 
+#ifdef NEO
+	int RegisterGlowObject( C_BaseEntity *pEntity, const Vector4D &vGlowColor, bool bRenderWhenOccluded, bool bRenderWhenUnoccluded, int nSplitScreenSlot )
+#else
 	int RegisterGlowObject( C_BaseEntity *pEntity, const Vector &vGlowColor, float flGlowAlpha, bool bRenderWhenOccluded, bool bRenderWhenUnoccluded, int nSplitScreenSlot )
+#endif // NEO
 	{
 		int nIndex;
 		if ( m_nFirstFreeSlot == GlowObjectDefinition_t::END_OF_FREE_LIST )
@@ -50,7 +54,9 @@ public:
 		
 		m_GlowObjectDefinitions[nIndex].m_hEntity = pEntity;
 		m_GlowObjectDefinitions[nIndex].m_vGlowColor = vGlowColor;
+#ifndef NEO
 		m_GlowObjectDefinitions[nIndex].m_flGlowAlpha = flGlowAlpha;
+#endif // NEO
 		m_GlowObjectDefinitions[nIndex].m_bRenderWhenOccluded = bRenderWhenOccluded;
 		m_GlowObjectDefinitions[nIndex].m_bRenderWhenUnoccluded = bRenderWhenUnoccluded;
 		m_GlowObjectDefinitions[nIndex].m_nSplitScreenSlot = nSplitScreenSlot;
@@ -77,13 +83,23 @@ public:
 	void SetColor( int nGlowObjectHandle, const Vector &vGlowColor ) 
 	{ 
 		Assert( !m_GlowObjectDefinitions[nGlowObjectHandle].IsUnused() );
+#ifdef NEO
+		m_GlowObjectDefinitions[nGlowObjectHandle].m_vGlowColor[0] = vGlowColor[0];
+		m_GlowObjectDefinitions[nGlowObjectHandle].m_vGlowColor[1] = vGlowColor[1];
+		m_GlowObjectDefinitions[nGlowObjectHandle].m_vGlowColor[2] = vGlowColor[2];
+#else
 		m_GlowObjectDefinitions[nGlowObjectHandle].m_vGlowColor = vGlowColor;
+#endif // NEO
 	}
 
 	void SetAlpha( int nGlowObjectHandle, float flAlpha ) 
 	{ 
 		Assert( !m_GlowObjectDefinitions[nGlowObjectHandle].IsUnused() );
+#ifdef NEO
+		m_GlowObjectDefinitions[nGlowObjectHandle].m_vGlowColor[3] = flAlpha;
+#else
 		m_GlowObjectDefinitions[nGlowObjectHandle].m_flGlowAlpha = flAlpha;
+#endif // NEO
 	}
 
 	void SetRenderFlags( int nGlowObjectHandle, bool bRenderWhenOccluded, bool bRenderWhenUnoccluded )
@@ -127,7 +143,7 @@ public:
 		m_GlowObjectDefinitions[nGlowObjectHandle].m_bUseTexturedHighlight = useTexturedHighlight;
 	}
 
-	void SetUseItem( C_BaseEntity *pEntity, const Vector &vGlowColor = Vector( 1.0f, 1.0f, 1.0f ), float flGlowAlpha = 1.0f, bool bRenderWhenOccluded = false, bool bRenderWhenUnoccluded = false, int nSplitScreenSlot = GLOW_FOR_ALL_SPLIT_SCREEN_SLOTS )
+	void SetUseItem( C_BaseEntity *pEntity, const Vector4D &vGlowColor = Vector4D( 1.0f, 1.0f, 1.0f, 1.0f ), bool bRenderWhenOccluded = false, bool bRenderWhenUnoccluded = false, int nSplitScreenSlot = GLOW_FOR_ALL_SPLIT_SCREEN_SLOTS )
 	{
 		if (pEntity->IsPlayer() && !cl_neo_hud_context_hint_highlight_player.GetBool())
 			return;
@@ -136,7 +152,6 @@ public:
 
 		useItem.m_hEntity = pEntity;
 		useItem.m_vGlowColor = vGlowColor;
-		useItem.m_flGlowAlpha = flGlowAlpha;
 		useItem.m_bRenderWhenOccluded = bRenderWhenOccluded;
 		useItem.m_bRenderWhenUnoccluded = bRenderWhenUnoccluded;
 		useItem.m_nSplitScreenSlot = nSplitScreenSlot;
@@ -177,8 +192,7 @@ private:
 
 		// Dead players' glows fade out, switch to a blend of their team colour and grey,
 		// then fade back in, to match their IFF markers
-		Vector GetGlowDrawColor() const;
-		float GetGlowDrawAlpha() const;
+		Vector4D GetGlowDrawColor() const;
 #endif
 
 		bool ShouldDraw( int nSlot ) const
@@ -199,10 +213,12 @@ private:
 		void DrawModel();
 
 		EHANDLE m_hEntity;
-		Vector m_vGlowColor;
-		float m_flGlowAlpha;
 #ifdef NEO
 		bool m_bUseTexturedHighlight;
+		Vector4D m_vGlowColor;
+#else
+		Vector m_vGlowColor;
+		float m_flGlowAlpha;
 #endif // NEO
 
 		bool m_bRenderWhenOccluded;
@@ -230,11 +246,17 @@ extern CGlowObjectManager g_GlowObjectManager;
 class CGlowObject
 {
 public:
+#ifdef NEO
+	CGlowObject( C_BaseEntity *pEntity, const Vector4D &vGlowColor = Vector4D( 1.0f, 1.0f, 1.0f, 1.0f ), bool bRenderWhenOccluded = false, bool bRenderWhenUnoccluded = false, int nSplitScreenSlot = GLOW_FOR_ALL_SPLIT_SCREEN_SLOTS )
+	{
+		m_nGlowObjectHandle = g_GlowObjectManager.RegisterGlowObject( pEntity, vGlowColor, bRenderWhenOccluded, bRenderWhenUnoccluded, nSplitScreenSlot );
+	}
+#else
 	CGlowObject( C_BaseEntity *pEntity, const Vector &vGlowColor = Vector( 1.0f, 1.0f, 1.0f ), float flGlowAlpha = 1.0f, bool bRenderWhenOccluded = false, bool bRenderWhenUnoccluded = false, int nSplitScreenSlot = GLOW_FOR_ALL_SPLIT_SCREEN_SLOTS )
 	{
 		m_nGlowObjectHandle = g_GlowObjectManager.RegisterGlowObject( pEntity, vGlowColor, flGlowAlpha, bRenderWhenOccluded, bRenderWhenUnoccluded, nSplitScreenSlot );
 	}
-
+#endif // NEO
 	~CGlowObject()
 	{
 		g_GlowObjectManager.UnregisterGlowObject( m_nGlowObjectHandle );
