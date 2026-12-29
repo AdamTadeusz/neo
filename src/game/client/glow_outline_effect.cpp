@@ -181,7 +181,6 @@ void CGlowObjectManager::RenderGlowModels( const CViewSetup *pSetup, int nSplitS
 #endif
 #ifdef NEO
 		Vector4D vGlowColor = m_GlowObjectDefinitions[i].GetGlowDrawColor();
-		engine->Con_NPrintf(0, "%f", vGlowColor[3]);
 		render->SetBlend( vGlowColor[3] );
 #else
 		render->SetBlend( m_GlowObjectDefinitions[i].m_flGlowAlpha );
@@ -519,17 +518,15 @@ Vector4D CGlowObjectManager::GlowObjectDefinition_t::GetGlowDrawColor() const
 void CGlowObjectManager::GlowObjectDefinition_t::DrawModel()
 {
 #ifdef NEO
-	C_BaseEntity *pEntity = GetGlowDrawEntity();
+	if (C_BaseEntity *pEntity = GetGlowDrawEntity())
 #else
-	C_BaseEntity *pEntity = m_hEntity.Get();
+	if ( m_hEntity.Get() )
 #endif
-
-	if ( pEntity )
 	{
 #ifdef NEO
 		pEntity->DrawModel( STUDIO_RENDER | STUDIO_IGNORE_NEO_EFFECTS );
 #else
-		pEntity->DrawModel( STUDIO_RENDER );
+		m_hEntity->DrawModel( STUDIO_RENDER );
 #endif // NEO
 		C_BaseEntity *pAttachment = pEntity->FirstMoveChild();
 

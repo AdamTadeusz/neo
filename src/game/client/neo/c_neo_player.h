@@ -55,9 +55,7 @@ public:
 	virtual bool UsesPowerOfTwoFrameBufferTexture() override;
 	virtual bool ShouldDraw( void );
 	//virtual bool ShouldInterpolate() { return true; }
-	// The ragdoll drawn in place of this player while they are dead, if any.
 	C_BaseAnimating* GetRagdollEntity() const;
-	// Dead players are not drawn themselves, so the glow effect follows their ragdoll instead
 	virtual C_BaseEntity* GetGlowTargetEntity() override;
 	virtual void OnDataChanged( DataUpdateType_t type );
 	virtual float GetFOV( void );

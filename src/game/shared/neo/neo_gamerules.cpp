@@ -5308,15 +5308,10 @@ void GetPlayerColor(CNEO_Player *pPlayer, Vector4D &color)
 		flTimeSinceDeath = 0.0f;
 	}
 
-	auto alpha = [&pPlayer, flTimeSinceDeath]()
-	{
-		constexpr float flOscillationTime = 3.f;
-		constexpr float flOscillationRate = (6.0f * M_PI_F) / flOscillationTime;
-		return flTimeSinceDeath > flOscillationTime ? 1.f
+	constexpr float flOscillationTime = 3.f;
+	constexpr float flOscillationRate = (6.0f * M_PI_F) / flOscillationTime;
+	color[3] = flTimeSinceDeath > flOscillationTime ? 1.f
 													: 0.6 + 0.4 * cos(flOscillationRate * flTimeSinceDeath);
-	};
-
-	color[3] = alpha();
 
 	const Color teamColour = (pPlayer->GetTeamNumber() == TEAM_NSF) ? COLOR_NSF : COLOR_JINRAI;
 	float flGreyWeight = clamp(flTimeSinceDeath * 0.5f, 0.f, 0.25f);

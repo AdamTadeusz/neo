@@ -704,8 +704,6 @@ public:
 	virtual void					UpdateVisibility();
 
 #ifdef NEO
-	// Returns the entity that glow effects should be drawn against.
-	// Dead players are not drawn themselves, so their glow follows their ragdoll instead.
 	virtual C_BaseEntity*			GetGlowTargetEntity() { return this; }
 #endif
 	

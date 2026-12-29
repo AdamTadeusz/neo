@@ -199,10 +199,10 @@ private:
 		{
 #ifdef NEO
 			C_BaseEntity* pEntity = GetGlowDrawEntity();
-#else
-			C_BaseEntity* pEntity = m_hEntity.Get();
-#endif
 			return pEntity && 
+#else
+			return m_hEntity.Get() && 
+#endif
 				   ( m_nSplitScreenSlot == GLOW_FOR_ALL_SPLIT_SCREEN_SLOTS || m_nSplitScreenSlot == nSlot ) && 
 				   ( m_bRenderWhenOccluded || m_bRenderWhenUnoccluded ) && 
 				   pEntity->ShouldDraw() && 

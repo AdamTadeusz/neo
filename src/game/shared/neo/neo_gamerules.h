@@ -25,7 +25,6 @@
 	#include "neo_gamerules_restore.h"
 #endif
 
-
 #ifdef CLIENT_DLL
 	#define CNEORules C_NEORules
 	#define CNEOGameRulesProxy C_NEOGameRulesProxy
@@ -36,8 +35,7 @@
 // repurposes the mp_restartgame logic but without the HL2DM-style center print.
 constexpr float MAGIC_NEO_RESTART_THIS = 0xdaff;
 
-// Dead players' glows and IFF markers are coloured with a blend of their team colour and
-// grey, so that spectators who see both teams' corpses can tell which team each belongs to.
+// Dead players' glows and IFF markers are coloured with a blend of their team color and dead color
 void GetPlayerColor(CNEO_Player *pPlayer, Vector4D &vColor);
 
 class CNEOGameRulesProxy : public CHL2MPGameRulesProxy

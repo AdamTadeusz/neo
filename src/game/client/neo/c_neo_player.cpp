@@ -759,8 +759,6 @@ bool C_NEO_Player::ShouldDraw( void )
 
 C_BaseAnimating* C_NEO_Player::GetRagdollEntity() const
 {
-	// Prefer the standard hl2mp ragdoll, then fall back to the server-side ragdoll
-	// (used when the ragdoll is forced server-side, and for the Juggernaut's post-death item).
 	if (C_BaseAnimating* pRagdoll = assert_cast<C_BaseAnimating *>(m_hRagdoll.Get()))
 	{
 		return pRagdoll;
@@ -772,7 +770,6 @@ C_BaseEntity* C_NEO_Player::GetGlowTargetEntity()
 {
 	if (!IsAlive())
 	{
-		// The ragdoll is drawn in place of the dead player, so the glow follows it.
 		if (C_BaseEntity* pRagdoll = GetRagdollEntity())
 		{
 			return pRagdoll;
