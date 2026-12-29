@@ -178,8 +178,6 @@ void CGlowObjectManager::RenderGlowModels( const CViewSetup *pSetup, int nSplitS
 
 		// DrawModel can call ForcedMaterialOverride also
 		g_pStudioRender->ForcedMaterialOverride(pMatGlowColor);
-#endif
-#ifdef NEO
 		Vector4D vGlowColor = m_GlowObjectDefinitions[i].GetGlowDrawColor();
 		render->SetBlend( vGlowColor[3] );
 #else
@@ -513,22 +511,21 @@ Vector4D CGlowObjectManager::GlowObjectDefinition_t::GetGlowDrawColor() const
 	}
 	return m_vGlowColor;
 }
-#endif // NEO
 
+#endif // NEO
 void CGlowObjectManager::GlowObjectDefinition_t::DrawModel()
 {
 #ifdef NEO
 	if (C_BaseEntity *pEntity = GetGlowDrawEntity())
+	{
+		pEntity->DrawModel( STUDIO_RENDER | STUDIO_IGNORE_NEO_EFFECTS );
+		C_BaseEntity *pAttachment = pEntity->FirstMoveChild();
 #else
 	if ( m_hEntity.Get() )
-#endif
 	{
-#ifdef NEO
-		pEntity->DrawModel( STUDIO_RENDER | STUDIO_IGNORE_NEO_EFFECTS );
-#else
 		m_hEntity->DrawModel( STUDIO_RENDER );
+		C_BaseEntity *pAttachment = m_hEntity->FirstMoveChild();
 #endif // NEO
-		C_BaseEntity *pAttachment = pEntity->FirstMoveChild();
 
 		while ( pAttachment != NULL )
 		{

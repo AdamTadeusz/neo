@@ -205,20 +205,25 @@ private:
 #endif
 				   ( m_nSplitScreenSlot == GLOW_FOR_ALL_SPLIT_SCREEN_SLOTS || m_nSplitScreenSlot == nSlot ) && 
 				   ( m_bRenderWhenOccluded || m_bRenderWhenUnoccluded ) && 
+#ifdef NEO
 				   pEntity->ShouldDraw() && 
 				   !pEntity->IsDormant();
+#else
+				   m_hEntity->ShouldDraw() && 
+				   !m_hEntity->IsDormant();
+#endif // NEO
 		}
 		
 		bool IsUnused() const { return m_nNextFreeSlot != GlowObjectDefinition_t::ENTRY_IN_USE; }
 		void DrawModel();
 
 		EHANDLE m_hEntity;
-#ifdef NEO
-		bool m_bUseTexturedHighlight;
-		Vector4D m_vGlowColor;
-#else
+#ifndef NEO
 		Vector m_vGlowColor;
 		float m_flGlowAlpha;
+#else
+		bool m_bUseTexturedHighlight;
+		Vector4D m_vGlowColor;
 #endif // NEO
 
 		bool m_bRenderWhenOccluded;
@@ -257,6 +262,7 @@ public:
 		m_nGlowObjectHandle = g_GlowObjectManager.RegisterGlowObject( pEntity, vGlowColor, flGlowAlpha, bRenderWhenOccluded, bRenderWhenUnoccluded, nSplitScreenSlot );
 	}
 #endif // NEO
+
 	~CGlowObject()
 	{
 		g_GlowObjectManager.UnregisterGlowObject( m_nGlowObjectHandle );
