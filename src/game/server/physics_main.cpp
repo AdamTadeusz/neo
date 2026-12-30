@@ -2052,6 +2052,10 @@ void Physics_RunThinkFunctions( bool simulating )
 				Physics_SimulateEntity( pPlayer );
 			}
 		}
+
+		// Every simulated entity is a player, so all players have finished
+		// processing their commands. Restore any weapon trace surrounding bounds.
+		EndWeaponTrace();
 	}
 	else
 	{
@@ -2070,10 +2074,28 @@ void Physics_RunThinkFunctions( bool simulating )
 		{
 			if ( !list[i] )
 				continue;
+
+			// Best-effort early restore of the surrounding bounds BeginWeaponTrace
+			// switched. The think list is ordered by entity insertion rather than
+			// strictly players-first, so by the time a non-player, non-world entity
+			// is simulated the players have usually (not always) finished their
+			// commands. EndWeaponTrace is a no-op unless BeginWeaponTrace ran this
+			// tick; the EndWeaponTrace() after the loop is what guarantees the
+			// bounds are always restored.
+			if ( !list[i]->IsPlayer() && !list[i]->IsWorld() )
+			{
+				EndWeaponTrace();
+			}
+
 			// Always reset clock to real sv.time
 			gpGlobals->curtime = starttime;
 			Physics_SimulateEntity( list[i] );
 		}
+
+		// A player may have fired after the last early restore above (the think
+		// list isn't strictly players-first), or there may have been no other
+		// entities to simulate; either way, make sure the bounds are restored.
+		EndWeaponTrace();
 
 		stackfree( list );
 		UTIL_EnableRemoveImmediate();

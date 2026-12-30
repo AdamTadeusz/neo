@@ -700,4 +700,25 @@ inline bool	MapHasPrefix( const char *pszUnCleanMapName, const char *prefix )
 
 	return StringHasPrefix( pszCleanMapName, prefix );
 }
+
+//-----------------------------------------------------------------------------
+// Purpose: Manages the player surrounding bounds used by weapon traces.
+//			Bullet traces cull against an entity's surrounding collision bounds
+//			before testing its hitboxes, so hitbox regions that stick out past
+//			the player's default surrounding bounds (USE_OBB_COLLISION_BOUNDS)
+//			can't be shot. BeginWeaponTrace switches every player's surrounding
+//			bounds to USE_HITBOXES, which encompasses all of the hitboxes, before
+//			a shot is traced (see CBaseEntity::FireBullets). EndWeaponTrace puts
+//			the default bounds back.
+//			Only player shots (bots included) trigger this; NPCs and other
+//			entities keep the default bounds. On the server the bounds are
+//			restored once all players have processed their commands (see
+//			Physics_RunThinkFunctions in physics_main.cpp); the client, which has
+//			no batched think pass, restores them when CBaseEntity::FireBullets
+//			returns.
+//			Original idea by Tony Sergi.
+//-----------------------------------------------------------------------------
+void BeginWeaponTrace();
+void EndWeaponTrace();
+
 #endif // UTIL_SHARED_H

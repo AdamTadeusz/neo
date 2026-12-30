@@ -1100,6 +1100,51 @@ float CountdownTimer::Now( void ) const
 #endif
 
 
+//-----------------------------------------------------------------------------
+// Purpose: Weapon trace surrounding bounds management. See the declaration in
+//			util_shared.h for what these do and why.
+//-----------------------------------------------------------------------------
+static bool s_bWeaponTraceBoundsActive = false;
+
+void BeginWeaponTrace()
+{
+	// Switching the bounds around is expensive, so only do it once per tick;
+	// any later shots this tick can reuse the bounds that are already in place.
+	if ( s_bWeaponTraceBoundsActive )
+		return;
+
+	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
+	{
+		CBasePlayer *pPlayer = UTIL_PlayerByIndex( i );
+		if ( !pPlayer )
+			continue;
+
+		// Use hitboxes for the surrounding bounds!
+		pPlayer->CollisionProp()->SetSurroundingBoundsType( USE_HITBOXES );
+	}
+
+	s_bWeaponTraceBoundsActive = true;
+}
+
+void EndWeaponTrace()
+{
+	if ( !s_bWeaponTraceBoundsActive )
+		return;
+
+	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
+	{
+		CBasePlayer *pPlayer = UTIL_PlayerByIndex( i );
+		if ( !pPlayer )
+			continue;
+
+		// Go back to the default surrounding bounds.
+		pPlayer->CollisionProp()->SetSurroundingBoundsType( USE_OBB_COLLISION_BOUNDS );
+	}
+
+	s_bWeaponTraceBoundsActive = false;
+}
+
+
 CBasePlayer *UTIL_PlayerBySteamID( const CSteamID &steamID )
 {
 	CSteamID steamIDPlayer;

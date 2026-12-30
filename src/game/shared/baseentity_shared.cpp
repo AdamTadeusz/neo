@@ -1786,6 +1786,39 @@ void CBaseEntity::FireBullets( const FireBulletsInfo_t &info )
 
 	float flCumulativeDamage = 0.0f;
 
+	// Only player shots (bots included) switch the surrounding bounds; NPCs and
+	// other entities keep the default bounds.
+	const bool bPlayerShooter = IsPlayer();
+
+#ifdef CLIENT_DLL
+	// Unlike the server, the client has no batched think-function pass
+	// (Physics_RunThinkFunctions) to call EndWeaponTrace, so the surrounding
+	// bounds are restored when this function returns. EndWeaponTrace is a no-op
+	// unless BeginWeaponTrace ran, and the guard also covers the early-out for an
+	// invalid ammo type inside the shot loop below.
+	// Bullet penetration refires recursively call FireBullets (see
+	// HandleShotPenetration), so count the depth of the calls and only restore
+	// the bounds when the outermost call returns; a nested call must leave them
+	// in place for the shots the outer call still has to trace.
+	static int s_nFireBulletsDepth = 0;
+	s_nFireBulletsDepth++;
+	struct FWeaponTraceBoundsRestorer
+	{
+		~FWeaponTraceBoundsRestorer()
+		{
+			if ( --s_nFireBulletsDepth == 0 )
+				EndWeaponTrace();
+		}
+	} weaponTraceBoundsRestorer;
+#endif
+
+	if ( bPlayerShooter )
+	{
+		// Make every player's surrounding bounds encompass all of their hitboxes so
+		// bullets can't be culled by bounds smaller than the hitboxes themselves.
+		BeginWeaponTrace();
+	}
+
 	for (int iShot = 0; iShot < info.m_iShots; iShot++)
 	{
 #ifdef NEO
