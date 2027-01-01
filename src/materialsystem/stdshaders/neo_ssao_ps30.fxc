@@ -1,134 +1,145 @@
-// Crossroads SSAO Shader based off Arkano22's GLSL Shader ( assembled by Martins Upitis )
+// Neo: view-space hemisphere SSAO from the hardware depth buffer (INTZ).
+//
+// Per pixel: reconstruct a view-space position and normal from the raw D3D9
+// depth (linearized with the view's near/far), build a TBN, sample a hemisphere
+// kernel around the normal, project each sample back to the screen, and
+// accumulate occlusion where the depth buffer is closer to the camera than the
+// sample. Everything happens in view space, so no world-space camera basis is
+// needed. The output is an occlusion multiplier (1 = unoccluded) that the
+// existing blur/combine passes multiply onto the frame.
+//
+// Depth convention: INTZ exposes normalized [0,1] D3D9 depth in .r.
+//   viewZ = near*far / (far - depth*(far-near))
+// View-space X/Y spread uses the horizontal/vertical FOV tangents (tanX/tanY).
 #include "common_ps_fxc.h"
 
-sampler			FrameBufferSampler				: register( s0 );
+sampler FrameBufferSampler : register( s0 ); // color; unused by this pass, kept for wiring compatibility
+sampler DepthSampler       : register( s1 ); // hardware INTZ depth (raw [0,1] D3D9 in .r)
 
-const float2	g_TexelSize						: register( c0 );
-const int		g_SamplesCount					: register( c1 );	// samples count
-const float		g_SSAO_Radius					: register( c2 );	// ao radius
-const float		g_SSAO_Bias						: register( c3 );	// self-shadowing reduction
-const float		g_lumInfluence					: register( c4 );	// how much luminance affects occlusion
-const float		g_SSAOContrast					: register( c5 );
-const float		g_SSAOZNear						: register( c6 );	// Z-near
-const float		g_SSAOZFar						: register( c7 );	// Z-far
-const float		g_SSAO_Bias_Offset				: register( c8 );
+const float2 g_TexelSize : register( c0 ); // 1/width, 1/height
+const float  g_Samples   : register( c1 ); // kernel sample count (x)
+const float  g_Radius    : register( c2 ); // world-space sampling radius
+const float  g_Bias      : register( c3 ); // world-space self-occlusion bias
+const float  g_Intensity : register( c4 ); // AO strength multiplier
+const float  g_Power     : register( c5 ); // AO curve shaping (1 = linear)
+const float  g_ZNear     : register( c6 ); // camera near plane
+const float  g_ZFar      : register( c7 ); // camera far plane
+const float2 g_TanXY     : register( c8 ); // x = tan(fovX/2), y = tan(fovY/2)
 
-#define PI		3.14159265
-		
-static float gdisplace = g_SSAO_Bias;	// gauss bell center
+#define NEO_PI      3.14159265358979
+#define NEO_TWO_PI  6.28318530717958
 
-float2 rand(float2 coord, float2 size) //generating noise texture for dithering
+// Raw [0,1] D3D9 depth -> view-space Z (positive = in front of the camera).
+float LinearizeDepth( float d )
 {
-	float noiseX = frac(sin(dot(coord, float2(12.9898,78.233))) * 43758.5453) * 2.0f-1.0f;
-	float noiseY = frac(sin(dot(coord, float2(12.9898,78.233)*2.0)) * 43758.5453) * 2.0f-1.0f;
-
-	return float2(noiseX,noiseY)*0.001;
+    return g_ZNear * g_ZFar / ( g_ZFar - d * ( g_ZFar - g_ZNear ) );
 }
 
-float readDepth(in float2 coord, sampler tex)
+// UV + raw depth -> view-space position (same construction as the world-normal view).
+float3 ReconstructViewPos( float2 uv, float d )
 {
-	return tex2Dlod(tex, float4(coord, 0, 0)).a * (g_SSAOZNear / g_SSAOZFar);
+    float viewZ = LinearizeDepth( d );
+    float2 ndc = float2( uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f );
+    return float3( ndc.x * viewZ * g_TanXY.x, ndc.y * viewZ * g_TanXY.y, viewZ );
 }
 
-float compareDepths(in float depth1, in float depth2,inout int far)
+float NeoHash( float2 p )
 {
-	float garea = 1.0; //gauss bell width    
-	float diff = (depth1 - depth2)*100.0; //depth difference (0-100)
-
-	//reduce left bell width to avoid self-shadowing
-	if ( diff < gdisplace + g_SSAO_Bias_Offset )
-	{
-		garea = g_SSAO_Bias;
-	}
-	else
-	{
-		far = 1;
-	}
-	
-	float gauss = pow(2.7182,-2.0*(diff-gdisplace)*(diff-gdisplace)/(garea*garea));
-	return gauss;
+    // Robust coordinate hash (Dave Hoskins "hash without sine"). The previous
+    // sin()-based hash lost float precision at large inputs - noiseBase is pixel
+    // coordinates and the per-sample offsets push it into the thousands, where
+    // sin(dot(...)) collapses into visible structured patterns. This form
+    // frac-wraps its input and stays well distributed across the whole range.
+    float3 p3 = frac( float3( p.x, p.y, 0.0 ) * 0.1031 );
+    p3 += dot( p3, p3.yzx + 33.33 );
+    return frac( ( p3.x + p3.y ) * p3.z );
 }
 
-float calAO(float2 uv, float depth, float dw, float dh, sampler tex)
+float4 main( float2 baseTexCoord : TEXCOORD0 ) : COLOR
 {
-	float dd = (1.0-depth)*g_SSAO_Radius;
+    float2 uv = baseTexCoord;
+    float2 dx = float2( g_TexelSize.x, 0.0f );
+    float2 dy = float2( 0.0f, g_TexelSize.y );
 
-	float temp = 0.0;
-	float temp2 = 0.0;
-	float coordw = uv.x + dw*dd;
-	float coordh = uv.y + dh*dd;
-	float coordw2 = uv.x - dw*dd;
-	float coordh2 = uv.y - dh*dd;
-	
-	float2 coord = float2(coordw , coordh);
-	float2 coord2 = float2(coordw2, coordh2);
-	
-	int far = 0;
-	temp = compareDepths(depth, readDepth(coord,tex),far);
-	//DEPTH EXTRAPOLATION:
-	if (far > 0)
-	{
-		temp2 = compareDepths(readDepth(coord2,tex),depth,far);
-		temp += (1.0-temp)*temp2;
-	}
-	
-	return temp;
-}
+    float dC = tex2D( DepthSampler, uv ).r;
 
-void DoSSAO( in float2 uv, in float2 texelSize, in sampler color_depth, out float ao_out )
-{
-	float2 size = 1.0f / texelSize;
-	float2 noise = rand(uv,size);
-	float depth = readDepth(uv, color_depth);
-	
-	float w = texelSize.x/clamp(depth, 0.25f, 1.0)+(noise.x*(1.0f-noise.x));
-	float h = texelSize.y/clamp(depth, 0.25f, 1.0)+(noise.y*(1.0f-noise.y));
-	
-	float pw;
-	float ph;
-	
-	float ao = 0;
+    // Sky / far-plane: nothing to occlude against. Emit the neutral multiplier.
+    if ( dC >= 0.9999f )
+    {
+        return FinalOutput( float4( 1.0f, 1.0f, 1.0f, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+    }
 
-	float dl = PI*(3.0-sqrt(5.0));
-	float dz = 1.0/float( g_SamplesCount );
-	float z = 1.0 - dz/1.0;
-	float l = 0.0;
-	
-	for (int i = 1; i <= g_SamplesCount; i++)
-	{
-		float r = sqrt(1.0-z);
+    // --- Reconstruct view-space position + normal (5-tap, edge-aware) ---
+    float dL = tex2D( DepthSampler, uv - dx ).r;
+    float dR = tex2D( DepthSampler, uv + dx ).r;
+    float dU = tex2D( DepthSampler, uv - dy ).r;
+    float dD = tex2D( DepthSampler, uv + dy ).r;
 
-		pw = cos(l)*r;
-		ph = sin(l)*r;
-		ao += calAO( uv, depth, pw*w, ph*h, color_depth );     
-		z = z - dz;
-		l = l + dl;
-	}
-	ao /= float( g_SamplesCount );
-	ao = 1.0-ao;
+    float3 pC = ReconstructViewPos( uv, dC );
+    float3 pL = ReconstructViewPos( uv - dx, dL );
+    float3 pR = ReconstructViewPos( uv + dx, dR );
+    float3 pU = ReconstructViewPos( uv - dy, dU );
+    float3 pD = ReconstructViewPos( uv + dy, dD );
 
-	float3 color = tex2D(color_depth,uv).rgb;
-	
-	float3 lumcoeff = float3( 0.2126f, 0.7152f, 0.0722f );
-	float lum = dot( color.rgb, lumcoeff );
-	float3 luminance = float( lum );
+    float3 dPdx = ( abs( pR.z - pC.z ) < abs( pC.z - pL.z ) ) ? ( pR - pC ) : ( pC - pL );
+    float3 dPdy = ( abs( pU.z - pC.z ) < abs( pC.z - pD.z ) ) ? ( pU - pC ) : ( pC - pD );
 
-	ao_out = lerp( ao, 1.0f, luminance*g_lumInfluence );
-	ao_out = ((ao_out - 0.5f) * max(g_SSAOContrast, 0)) + 0.5f;
-}
+    float3 N = normalize( cross( dPdy, dPdx ) );
+    // Point the normal toward the camera so the sampled hemisphere is on the
+    // visible side of the surface (camera looks down +Z; visible faces have N.z < 0).
+    if ( dot( N, pC ) > 0.0f )
+        N = -N;
 
-struct PS_INPUT
-{
-	HALF2 vTexCoord			:	TEXCOORD0;
-};
+    // --- TBN in view space ---
+    float3 helper = ( abs( N.z ) < 0.9f ) ? float3( 0.0f, 0.0f, 1.0f ) : float3( 1.0f, 0.0f, 0.0f );
+    float3 T = normalize( cross( helper, N ) );
+    float3 B = cross( N, T );
 
-float4 main( PS_INPUT i ) : COLOR
-{
-	float ssao_out = (float)0;
-	DoSSAO( i.vTexCoord, g_TexelSize, FrameBufferSampler, ssao_out );
+    // --- Hemisphere kernel ---
+    float occ = 0.0f;
+    float2 noiseBase = uv / g_TexelSize; // pixel coordinates, for per-pixel decorrelation
 
-	float3 out_col = float( ssao_out.x );
-	out_col = out_col * float( 2.0 );
+    for ( int i = 0; i < (int)g_Samples; i++ )
+    {
+        float2 rnd = float2(
+            NeoHash( noiseBase + float2( i * 17.13, i * 27.71 ) ),
+            NeoHash( noiseBase + float2( i * 41.37, i * 11.59 ) ) );
 
-	return FinalOutput( float4( out_col, 1.0f ), 0, PIXEL_FOG_TYPE_HEIGHT, TONEMAP_SCALE_LINEAR );
+        // Random direction in the hemisphere around +Z (tangent space).
+        float cosTheta = rnd.x;                                  // [0,1]
+        float sinTheta = sqrt( saturate( 1.0f - cosTheta * cosTheta ) );
+        float phi = rnd.y * NEO_TWO_PI;
+        float3 dirT = float3( sinTheta * cos( phi ), sinTheta * sin( phi ), cosTheta );
+
+        // Random sample distance within the radius. Randomizing per-sample (rather
+        // than a fixed index-based radius) removes the concentric "shell" structure;
+        // the hash input is distinct from the direction sample so they decorrelate.
+        float rndDist = NeoHash( noiseBase + float2( i * 61.71, i * 83.13 ) + 0.5 );
+        float dist = g_Radius * rndDist;
+
+        // Tangent -> view space, offset from the surface point.
+        float3 S = pC + ( T * dirT.x + B * dirT.y + N * dirT.z ) * dist;
+
+        // Project S back to the screen (inverse of ReconstructViewPos). Guard z<=0.
+        float sz = max( S.z, 0.001f );
+        float2 ndc;
+        ndc.x = S.x / ( sz * g_TanXY.x );
+        ndc.y = S.y / ( sz * g_TanXY.y );
+        float2 suv = float2( ( ndc.x + 1.0f ) * 0.5f, ( 1.0f - ndc.y ) * 0.5f );
+
+        float dSample = tex2Dlod( DepthSampler, float4( suv, 0, 0 ) ).r;
+        float zBuf = LinearizeDepth( dSample );
+
+        // Occluded when the visible surface is closer to the camera than the
+        // sample (zBuf < S.z), by more than the bias, and within the radius.
+        float depthDiff = S.z - zBuf;                            // > 0 when zBuf is closer
+        float rangeCheck = saturate( g_Radius / max( abs( pC.z - zBuf ), 0.001f ) );
+        float inFront = ( S.z > 0.001f ) ? 1.0f : 0.0f;          // skip samples behind the camera
+        occ += ( depthDiff > g_Bias ) ? ( rangeCheck * inFront ) : 0.0f;
+    }
+
+    float ao = saturate( 1.0f - ( occ / g_Samples ) * g_Intensity );
+    ao = pow( ao, g_Power );
+
+    return FinalOutput( float4( ao, ao, ao, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
 }

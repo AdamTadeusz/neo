@@ -14,6 +14,9 @@
 #include "tier1/callqueue.h"
 #include "colorcorrectionmgr.h"
 #include "view_scene.h"
+#ifdef NEO
+#include "viewrender.h"		// Neo: NeoHWDepth_* (hardware depth texture + latched view near/far) for DoSSAO
+#endif
 #include "c_world.h"
 #include "bitmap/tgawriter.h"
 #include "filesystem.h"
@@ -2251,6 +2254,20 @@ void DoSSAO(const int x, const int y, const int w, const int h)
 {
 	CMatRenderContextPtr pRenderContext(materials);
 
+	// Neo: the SSAO linearizes the hardware INTZ depth, so it requires the
+	// hardware depth path (r_neo_hwdepth_enable). Skip cleanly if it is not
+	// available instead of sampling a null/stale depth texture.
+	if ( !NeoHWDepth_IsEnabled() || NeoHWDepth_GetTexture() == NULL )
+	{
+		static bool s_bNeoSSAONoDepthWarned = false;
+		if ( !s_bNeoSSAONoDepthWarned )
+		{
+			s_bNeoSSAONoDepthWarned = true;
+			DevMsg( "Neo: mat_neo_ssao_enable is on but hardware depth is not; SSAO skipped. Enable with r_neo_hwdepth_enable 1 (MSAA off).\n" );
+		}
+		return;
+	}
+
 	ITexture *pSrc = materials->FindTexture("_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET);
 	const int nSrcWidth = pSrc->GetActualWidth();
 	const int nSrcHeight = pSrc->GetActualHeight();
@@ -2272,6 +2289,31 @@ void DoSSAO(const int x, const int y, const int w, const int h)
 		Assert(false);
 		return;
 	}
+
+	// Feed the hardware depth + the main view's near/far and FOV tangents so the
+	// shader can linearize and reproject the INTZ depth in view space.
+	// Neo_SSAO_Shader.cpp binds s1 = $depthtexture and uses $znear/$zfar (c6/c7)
+	// and $tanx/$tany (c8); the latched values come from the main view that
+	// produced this frame's depth (see RenderView).
+	IMaterialVar *pDepthVar = pSSAOCalcMat->FindVar( "$depthtexture", NULL, false );
+	if ( pDepthVar != NULL )
+		pDepthVar->SetTextureValue( NeoHWDepth_GetTexture() );
+
+	IMaterialVar *pZNearVar = pSSAOCalcMat->FindVar( "$znear", NULL, false );
+	if ( pZNearVar != NULL )
+		pZNearVar->SetFloatValue( NeoHWDepth_GetZNear() );
+
+	IMaterialVar *pZFarVar = pSSAOCalcMat->FindVar( "$zfar", NULL, false );
+	if ( pZFarVar != NULL )
+		pZFarVar->SetFloatValue( NeoHWDepth_GetZFar() );
+
+	IMaterialVar *pTanXVar = pSSAOCalcMat->FindVar( "$tanx", NULL, false );
+	if ( pTanXVar != NULL )
+		pTanXVar->SetFloatValue( NeoHWDepth_GetTanX() );
+
+	IMaterialVar *pTanYVar = pSSAOCalcMat->FindVar( "$tany", NULL, false );
+	if ( pTanYVar != NULL )
+		pTanYVar->SetFloatValue( NeoHWDepth_GetTanY() );
 
 	pRenderContext->DrawScreenSpaceRectangle(
 		pSSAOCalcMat,

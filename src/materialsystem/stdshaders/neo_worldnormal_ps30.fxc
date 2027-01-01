@@ -1,0 +1,124 @@
+// Neo: world-space normal reconstruction from the hardware depth buffer (INTZ).
+//
+// Reconstructs view-space positions from the depth texture around each pixel,
+// computes the surface normal from finite-difference tangents, then rotates it
+// into Source world space using the camera basis. Drawn through the
+// r_depthoverlay / r_neo_hwdepth_overlaymat overlay path; see
+// NeoHWDepth_DrawOverlay in viewrender.cpp.
+//
+// Two edge-aware reconstruction methods, selected by $normalmethod (fed from
+// r_neo_hwdepth_normalmethod):
+//   0 = 5-tap (center + 4 neighbors; use the side with the smaller depth step)
+//   1 = 9-tap (Yuwen Wu second-order; adds the +/-2 taps so the center pixel is
+//       assigned to the correct side of a depth discontinuity - see
+//       https://atyuwen.github.io/posts/normal-reconstruction/)
+//
+// Depth convention: INTZ exposes normalized [0,1] D3D9 depth in .r.
+//   viewZ = near*far / (far - depth*(far-near))
+// View-space X/Y spread uses the horizontal/vertical FOV tangents (tanX/tanY),
+// fed from the view setup. The camera basis (right/up/forward) maps the
+// resulting view-space normal into world space.
+#include "common_ps_fxc.h"
+
+sampler DepthSampler : register( s0 );
+
+const float2 g_TexelSize  : register( c0 );  // 1/width, 1/height
+const float4 g_ProjParams : register( c1 );  // x=near, y=far, z=tanX, w=tanY
+const float3 g_CamRight   : register( c2 );  // camera right axis, world space
+const float3 g_CamUp      : register( c3 );  // camera up axis, world space
+const float3 g_CamForward : register( c4 );  // camera forward axis, world space
+const float4 g_ReconParams : register( c5 ); // x = reconstruction method (0 = 5-tap, 1 = Yuwen 9-tap)
+
+float3 ReconstructViewPos( float2 uv, float rawDepth )
+{
+    float near = g_ProjParams.x;
+    float far  = g_ProjParams.y;
+    float tanX = g_ProjParams.z;
+    float tanY = g_ProjParams.w;
+
+    // D3D9 [0,1] depth -> view-space Z (positive = in front of the camera).
+    float viewZ = near * far / ( far - rawDepth * ( far - near ) );
+
+    // UV [0,1] -> NDC [-1,1]. Y is flipped: UV is top-down, NDC Y is bottom-up.
+    float2 ndc = float2( uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f );
+
+    float3 viewPos;
+    viewPos.x = ndc.x * viewZ * tanX;
+    viewPos.y = ndc.y * viewZ * tanY;
+    viewPos.z = viewZ;
+    return viewPos;
+}
+
+float4 main( float2 baseTexCoord : TEXCOORD0 ) : COLOR
+{
+    float2 uv = baseTexCoord;
+    float2 dx = float2( g_TexelSize.x, 0.0f );
+    float2 dy = float2( 0.0f, g_TexelSize.y );
+
+    float dC = tex2D( DepthSampler, uv ).r;
+
+    // Sky / far-plane: depth saturates at 1 and linearization has no meaningful
+    // gradient there. Emit a flat mask color instead of noisy normals.
+    if ( dC >= 0.9999f )
+    {
+        return FinalOutput( float4( 0.0f, 0.0f, 0.0f, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+    }
+
+    // Center + 4 direct neighbors (sampled once; both methods reuse them).
+    float dL = tex2D( DepthSampler, uv - dx ).r;
+    float dR = tex2D( DepthSampler, uv + dx ).r;
+    float dU = tex2D( DepthSampler, uv - dy ).r;
+    float dD = tex2D( DepthSampler, uv + dy ).r;
+
+    float3 pC = ReconstructViewPos( uv, dC );
+    float3 pL = ReconstructViewPos( uv - dx, dL );
+    float3 pR = ReconstructViewPos( uv + dx, dR );
+    float3 pU = ReconstructViewPos( uv - dy, dU );
+    float3 pD = ReconstructViewPos( uv + dy, dD );
+
+    float3 dPdx, dPdy;
+
+    if ( g_ReconParams.x > 0.5 )
+    {
+        // Yuwen Wu 9-tap (second-order, edge-aware). The center pixel can sit on
+        // either side of a depth discontinuity; a 1-pixel comparison is not
+        // enough to tell which (see the article's figure 2). Extrapolate the
+        // center depth from the +/-2 taps instead: raw D3D9 depth is
+        // screen-space-linear on a plane, so 2*d(1) - d(2) is a perspective-
+        // correct prediction (Ben Golus's non-linear-depth variant of the
+        // method). Whichever side's prediction is closest to the actual center
+        // depth is the side the center belongs to; use that side's tangent.
+        float dL2 = tex2D( DepthSampler, uv - 2.0f * dx ).r;
+        float dR2 = tex2D( DepthSampler, uv + 2.0f * dx ).r;
+        float dU2 = tex2D( DepthSampler, uv - 2.0f * dy ).r;
+        float dD2 = tex2D( DepthSampler, uv + 2.0f * dy ).r;
+
+        float hLeftErr  = abs( ( 2.0f * dL - dL2 ) - dC );
+        float hRightErr = abs( ( 2.0f * dR - dR2 ) - dC );
+        float vUpErr    = abs( ( 2.0f * dU - dU2 ) - dC );
+        float vDownErr  = abs( ( 2.0f * dD - dD2 ) - dC );
+
+        dPdx = ( hLeftErr < hRightErr ) ? ( pC - pL ) : ( pR - pC );
+        dPdy = ( vUpErr < vDownErr ) ? ( pU - pC ) : ( pC - pD );
+    }
+    else
+    {
+        // 5-tap edge-aware: prefer the neighbor on the side with the smaller
+        // depth discontinuity, so silhouettes don't bleed.
+        dPdx = ( abs( pR.z - pC.z ) < abs( pC.z - pL.z ) ) ? ( pR - pC ) : ( pC - pL );
+        dPdy = ( abs( pU.z - pC.z ) < abs( pC.z - pD.z ) ) ? ( pU - pC ) : ( pC - pD );
+    }
+
+    // View-space normal. cross(vertical, horizontal) - order validated in-game.
+    float3 viewNormal = normalize( cross( dPdy, dPdx ) );
+
+    // View -> world using the camera basis.
+    float3 worldNormal = viewNormal.x * g_CamRight
+                       + viewNormal.y * g_CamUp
+                       + viewNormal.z * g_CamForward;
+    worldNormal = normalize( worldNormal );
+
+    // Map [-1,1] normals to [0,1] color: +X red, +Y green, +Z(up) blue.
+    float3 col = worldNormal * 0.5f + 0.5f;
+    return FinalOutput( float4( col, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+}

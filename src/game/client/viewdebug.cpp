@@ -626,6 +626,14 @@ void CDebugViewRender::Draw2DDebuggingInfo( const CViewSetup &viewDebug )
 	{
 		shadowmgr->DrawFlashlightDepthTexture( );
 	}
+
+#ifdef NEO
+	// Neo: deferred hardware depth overlay (r_depthoverlay with
+	// r_neo_hwdepth_enable) + render target dumps (mat_dump_rts). Drawn here -
+	// after scene, post-processing and HUD - in the proven screen-space
+	// context (OverlayShowTexture draws mesh quads in pixel coordinates here).
+	NeoHWDepth_DrawDeferredOverlay( viewDebug );
+#endif // NEO
 }
 
 //-----------------------------------------------------------------------------

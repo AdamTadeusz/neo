@@ -40,6 +40,7 @@
 #include "c_effects.h"
 #include "smoke_fog_overlay.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
+#include "materialsystem/materialsystem_config.h"
 #include "VGuiMatSurface/IMatSystemSurface.h"
 #include "vgui_int.h"
 #include "ienginevgui.h"
@@ -177,6 +178,16 @@ static ConVar r_eyewaterepsilon( "r_eyewaterepsilon", "10.0f", FCVAR_CHEAT );
 static ConVar pyro_dof( "pyro_dof", "1", FCVAR_ARCHIVE );
 #endif
 
+#ifdef NEO
+//-----------------------------------------------------------------------------
+// Neo: hardware depth capture convars (see NeoHWDepth_* in this file)
+//-----------------------------------------------------------------------------
+ConVar r_neo_hwdepth_enable( "r_neo_hwdepth_enable", "0", FCVAR_ARCHIVE,
+	"Render the main 3D view through a hardware depth-stencil texture (D3D9 INTZ) so screenspace effects can sample real depth. The texture is created at init, so this cvar can be toggled at runtime." );
+ConVar r_neo_hwdepth_mode( "r_neo_hwdepth_mode", "1", FCVAR_ARCHIVE,
+	"Hardware depth capture method. 1 = draw the scene into an offscreen color target with INTZ depth attached, then blit to the backbuffer. 2 = attach the INTZ depth texture directly to the main view (no blit)." );
+#endif // NEO
+
 extern ConVar cl_leveloverview;
 
 extern ConVar localplayer_visionflags;
@@ -193,6 +204,433 @@ IntroData_t *g_pIntroData = NULL;
 static bool	g_bRenderingView = false;			// For debugging...
 static int g_CurrentViewID = VIEW_NONE;
 bool g_bRenderingScreenshot = false;
+
+#ifdef NEO
+//-----------------------------------------------------------------------------
+// Neo: hardware-resolved depth capture for screenspace effects.
+//
+// The main view is rendered against a real depth-stencil *texture* (D3D9
+// INTZ) so screenspace effects (SSAO, comic outlines, DoF, ...) can sample
+// hardware depth directly, instead of the software depth-in-alpha copy that
+// UpdateFullScreenDepthTexture() makes.
+//
+// Capture methods (r_neo_hwdepth_mode):
+//   1: The scene draws into an offscreen color target with the INTZ depth
+//      attached, then the color is blitted back to the backbuffer. Ports the
+//      approach of ValveSoftware/source-sdk-2013 PR #1914. In float HDR the
+//      scene already renders into _rt_FullFrameFB, so that target is used
+//      directly and no blit is needed.
+//   2: The INTZ depth texture is attached directly to the main view via
+//      IVRenderView::Push3DView()'s depth parameter - no color redirect, no
+//      blit. Whether the engine binary honors an arbitrary depth texture
+//      here is unverified; that's part of the spike.
+//
+// Limitations (spike scope):
+//   - Windows/D3D9 only (IMAGE_FORMAT_NV_DST24 for togl is a later iteration)
+//   - No MSAA support (the normal render path is used when AA is on)
+//   - The texture is created unconditionally in CViewRender::Init (it lives
+//     under its own name, so a failed creation can't poison anything), which
+//     lets r_neo_hwdepth_enable be toggled at runtime.
+//-----------------------------------------------------------------------------
+
+// Latched per frame in CViewRender::RenderView; read by the capture hooks.
+static bool s_bNeoHWDepthSceneActive = false;
+
+// Raw pointer is fine for the spike: the texture is created at init and only
+// used while rendering (ReleaseRenderTargets() runs at shutdown).
+static ITexture *s_pNeoHWDepthTexture = NULL;
+
+// Latched per frame alongside s_bNeoHWDepthSceneActive (see RenderView): the main
+// view's near/far planes. Screen-space effects that linearize the INTZ depth
+// (e.g. the Neo SSAO) must use the same planes that produced this frame's depth,
+// so they are read back here rather than recomputed.
+static float s_flNeoHWDepthZNear = 0.0f;
+static float s_flNeoHWDepthZFar = 0.0f;
+// FOV tangents (tan(fovX/2), tan(fovY/2)) for view-space reconstruction /
+// reprojection, computed the same way as the depth overlay. Latched per-frame.
+static float s_flNeoHWDepthTanX = 1.0f;
+static float s_flNeoHWDepthTanY = 1.0f;
+
+bool NeoHWDepth_CreateTexture( void )
+{
+	s_pNeoHWDepthTexture = NULL;
+
+	if ( !g_pMaterialSystemHardwareConfig->SupportsPixelShaders_2_b() )
+	{
+		DevMsg( "Neo: hardware depth requires pixel shaders 2.0b or later; depth texture not created.\n" );
+		return false;
+	}
+
+	materials->BeginRenderTargetAllocation();
+	// NOTE: a Linux iteration would use IMAGE_FORMAT_NV_DST24 under IsOpenGL().
+	ITexture *pTex = materials->CreateNamedRenderTargetTextureEx(
+		"_rt_FullFrameDepthHW", 1, 1,
+		RT_SIZE_FULL_FRAME_BUFFER,
+		IMAGE_FORMAT_NV_INTZ,
+		MATERIAL_RT_DEPTH_NONE,
+		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE |
+		TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_NOLOD,
+		CREATERENDERTARGETFLAGS_NOEDRAM );
+	materials->EndRenderTargetAllocation();
+
+	if ( pTex == NULL || pTex->IsError() )
+	{
+		DevMsg( "Neo: failed to create the hardware depth texture (INTZ unsupported?); r_neo_hwdepth stays off.\n" );
+		return false;
+	}
+
+	s_pNeoHWDepthTexture = pTex;
+	DevMsg( "Neo: hardware depth texture created: %dx%d INTZ (activate with r_neo_hwdepth_enable 1).\n",
+		pTex->GetActualWidth(), pTex->GetActualHeight() );
+	return true;
+}
+
+bool NeoHWDepth_IsEnabled( void )
+{
+	return ( s_pNeoHWDepthTexture != NULL ) && r_neo_hwdepth_enable.GetBool();
+}
+
+int NeoHWDepth_Mode( void )
+{
+	return ( r_neo_hwdepth_mode.GetInt() == 2 ) ? 2 : 1;
+}
+
+ITexture *NeoHWDepth_GetTexture( void )
+{
+	return s_pNeoHWDepthTexture;
+}
+
+float NeoHWDepth_GetZNear( void )
+{
+	return s_flNeoHWDepthZNear;
+}
+
+float NeoHWDepth_GetZFar( void )
+{
+	return s_flNeoHWDepthZFar;
+}
+
+float NeoHWDepth_GetTanX( void )
+{
+	return s_flNeoHWDepthTanX;
+}
+
+float NeoHWDepth_GetTanY( void )
+{
+	return s_flNeoHWDepthTanY;
+}
+
+ITexture *NeoHWDepth_ColorTarget( void )
+{
+	if ( g_pMaterialSystemHardwareConfig->GetHDRType() == HDR_TYPE_FLOAT )
+	{
+		// Float HDR: the scene already renders into _rt_FullFrameFB; attach
+		// the depth there instead of redirecting color (no blit needed).
+		return GetFullFrameFrameBufferTexture( 0 );
+	}
+
+	// SDR / integer HDR: _rt_Fullscreen is the backbuffer-equivalent target.
+	ITexture *pFullscreen = materials->FindTexture( "_rt_Fullscreen", TEXTURE_GROUP_RENDER_TARGET );
+	if ( pFullscreen == NULL || pFullscreen->IsError() )
+		return NULL;
+
+	return GetFullscreenTexture();
+}
+
+bool NeoHWDepth_PathActive( const CViewSetup &view )
+{
+	if ( !NeoHWDepth_IsEnabled() )
+		return false;
+
+	// VR renders into its own color/depth targets.
+	if ( view.m_eStereoEye != STEREO_EYE_MONO )
+		return false;
+
+	if ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() < Neotokyo::minDxLevel )
+		return false;
+
+	// Hardware depth and MSAA don't mix (no resolve path yet); use the normal path.
+	if ( g_pMaterialSystem->GetCurrentConfigForVideoCard().m_nAASamples > 1 )
+		return false;
+
+	if ( g_pMaterialSystemHardwareConfig->IsAAEnabled() )
+		return false;
+
+	if ( NeoHWDepth_Mode() == 1 && NeoHWDepth_ColorTarget() == NULL )
+		return false;
+
+	return true;
+}
+
+bool NeoHWDepth_SceneActive( void )
+{
+	return s_bNeoHWDepthSceneActive;
+}
+
+//-----------------------------------------------------------------------------
+// Deferred depth overlay (r_depthoverlay) + diagnostics.
+//
+// Empirical findings so far (phase 0 spike): drawing the overlay inside the
+// scene pass produced no pixels - there the INTZ texture is still bound as
+// the depth-stencil target (D3D9 rejects sampling a texture bound as
+// depth-stencil), and/or the render context isn't in a screen-space state.
+// Drawing in CDebugViewRender::Draw2DDebuggingInfo runs every frame
+// unconditionally, after scene + post-processing + HUD, and by then the INTZ
+// texture is definitely unbound and the backbuffer is the current target. The
+// overlay must go through DrawScreenSpaceRectangle (the engine's fullscreen-2D
+// primitive): the shared neo_passthrough_vs30 VS used by these debug shaders
+// passes positions through verbatim and therefore needs the engine to supply
+// the clip-space quad. A manual mesh fed pixel coordinates is clipped away
+// (draw submitted, zero pixels) - see NeoHWDepth_DrawOverlay.
+//
+// So UpdateFullScreenDepthTexture() only latches the overlay as pending
+// (NeoHWDepth_DeferOverlay), and it is consumed at the end of
+// Draw2DDebuggingInfo (NeoHWDepth_DrawDeferredOverlay), where either draw
+// mechanism can be tried via r_neo_hwdepth_overlaydraw.
+//-----------------------------------------------------------------------------
+
+// Overlay draw mechanism: 0 = DrawScreenSpaceQuad (the original r_depthoverlay
+// mechanism; dead on clean D3D9), 1 = DrawScreenSpaceRectangle - the proven
+// fullscreen-2D primitive every Neo post-process effect (SSAO, blur,
+// colorblind, vignette) uses with the shared neo_passthrough_vs30 VS.
+ConVar r_neo_hwdepth_overlaydraw( "r_neo_hwdepth_overlaydraw", "1", FCVAR_CHEAT,
+	"Hardware depth overlay draw mechanism: 0 = DrawScreenSpaceQuad (dead), 1 = DrawScreenSpaceRectangle (proven fullscreen-2D primitive)." );
+
+// Diagnostic: when non-empty, draw this texture fullscreen through the
+// ___debug material (the OverlayShowTexture/mat_drawTexture FindTexture
+// pattern) instead of the INTZ depth through debug/showz. Also accepts render
+// target names, so "_rt_FullFrameDepthHW" views the raw INTZ contents through
+// ordinary color sampling - a direct look at whether depth is being captured.
+ConVar r_neo_hwdepth_overlaytex( "r_neo_hwdepth_overlaytex", "", FCVAR_CHEAT,
+	"When non-empty, the hardware depth overlay draws this texture fullscreen via the ___debug material instead of the INTZ depth via debug/showz. Empty = INTZ depth." );
+
+// Material override: when non-empty, the overlay draws this material
+// fullscreen instead of the INTZ depth (debug/showz) or a substitute texture
+// (___debug). Used for the linearized-depth debug view (dev/neo_lineardepth,
+// the Neo_LinearDepth shader in game_shader_dx9.dll). The material binds its
+// own textures, so r_neo_hwdepth_overlaytex is ignored in this mode.
+ConVar r_neo_hwdepth_overlaymat( "r_neo_hwdepth_overlaymat", "", FCVAR_CHEAT,
+	"When non-empty, the hardware depth overlay draws this material fullscreen (e.g. dev/neo_lineardepth). The material must bind its own textures; r_neo_hwdepth_overlaytex is ignored." );
+
+// World-normal reconstruction method, fed to materials that declare $normalmethod
+// (e.g. dev/neo_worldnormal). 0 = 5-tap edge-aware, 1 = Yuwen 9-tap second-order
+// (more accurate across depth discontinuities). Affects only the normal view.
+ConVar r_neo_hwdepth_normalmethod( "r_neo_hwdepth_normalmethod", "0", FCVAR_CHEAT,
+	"World-normal reconstruction method: 0 = 5-tap edge-aware, 1 = Yuwen 9-tap second-order." );
+
+static bool s_bNeoHWDepthOverlayPending = false;
+
+void NeoHWDepth_DeferOverlay( void )
+{
+	s_bNeoHWDepthOverlayPending = true;
+}
+
+static void NeoHWDepth_DrawOverlay( const CViewSetup &view )
+{
+	const char *pOverlayMat = r_neo_hwdepth_overlaymat.GetString();
+	const char *pSubstitute = r_neo_hwdepth_overlaytex.GetString();
+
+	IMaterial *pMaterial = NULL;
+	ITexture *pSampleTex = NULL;
+	bool bFeedBasetexture = false;
+
+	if ( pOverlayMat != NULL && pOverlayMat[0] != '\0' )
+	{
+		// Material override mode: draw this material fullscreen. If it has a
+		// $basetexture param (e.g. dev/neo_lineardepth, SSAO convention), feed
+		// the hardware depth texture pointer into it - the proven SetTextureValue
+		// mechanism - so no reliance on shader-side render-target name
+		// resolution. Materials without $basetexture are drawn as-is.
+		pMaterial = materials->FindMaterial( pOverlayMat, TEXTURE_GROUP_OTHER, true );
+		pSampleTex = NeoHWDepth_GetTexture();
+		bFeedBasetexture = true;
+	}
+	else if ( pSubstitute != NULL && pSubstitute[0] != '\0' )
+	{
+		// OverlayShowTexture/mat_drawTexture pattern: resolve the texture
+		// directly and display it through the ___debug material.
+		pSampleTex = materials->FindTexture( pSubstitute, TEXTURE_GROUP_OTHER, false );
+		if ( pSampleTex == NULL || pSampleTex->IsError() )
+		{
+			// Render target textures (e.g. _rt_FullFrameDepthHW) live in the
+			// render target group.
+			pSampleTex = materials->FindTexture( pSubstitute, TEXTURE_GROUP_RENDER_TARGET, false );
+		}
+
+		if ( pSampleTex != NULL && !pSampleTex->IsError() )
+		{
+			pMaterial = materials->FindMaterial( "___debug", TEXTURE_GROUP_OTHER, true );
+			bFeedBasetexture = true;
+		}
+		else
+		{
+			DevMsg( "Neo: r_neo_hwdepth_overlaytex '%s' not found; drawing the INTZ texture instead.\n",
+				pSubstitute );
+		}
+	}
+
+	if ( pMaterial == NULL )
+	{
+		// Default view: grayscale hardware depth through debug/showz (.r).
+		pMaterial = materials->FindMaterial( "debug/showz", TEXTURE_GROUP_OTHER, true );
+		pSampleTex = NeoHWDepth_GetTexture();
+		bFeedBasetexture = true;
+	}
+
+	if ( IsErrorMaterial( pMaterial ) || pSampleTex == NULL )
+		return;
+
+	pMaterial->IncrementReferenceCount();
+
+	// Materials without $basetexture (e.g. dev/neo_lineardepth with its own
+	// $depthtexture) skip the feed step entirely but still get drawn.
+	IMaterialVar *BaseTextureVar = bFeedBasetexture ? pMaterial->FindVar( "$basetexture", NULL, false ) : NULL;
+	IMaterialVar *pDepthInAlpha = pMaterial->FindVar( "$ALPHADEPTH", NULL, false ); // showz only
+
+	// Console trace (only when the selection changes, to avoid per-frame spam)
+	// so test runs are unambiguous about what was drawn.
+	{
+		static char s_szLastSig[ 512 ] = "";
+		char szSig[ 512 ];
+		Q_snprintf( szSig, sizeof( szSig ), "%s|%s|%d|%d",
+			pMaterial->GetName(), pSampleTex->GetName(),
+			r_neo_hwdepth_overlaydraw.GetInt(), BaseTextureVar != NULL ? 1 : 0 );
+		if ( strcmp( szSig, s_szLastSig ) != 0 )
+		{
+			Q_strncpy( s_szLastSig, szSig, sizeof( s_szLastSig ) );
+			DevMsg( "Neo: overlay draw: material '%s', texture '%s', mechanism %s, $basetexture %s\n",
+				pMaterial->GetName(), pSampleTex->GetName(),
+				( r_neo_hwdepth_overlaydraw.GetInt() == 1 ) ? "DrawScreenSpaceRectangle" : "DrawScreenSpaceQuad",
+				( BaseTextureVar != NULL ) ? "found" : "MISSING" );
+		}
+	}
+
+	if ( BaseTextureVar != NULL )
+	{
+		if ( pDepthInAlpha != NULL )
+		{
+			pDepthInAlpha->SetIntValue( 0 );	// hardware depth is in .r, not alpha
+		}
+
+		BaseTextureVar->SetTextureValue( pSampleTex );
+	}
+
+	// Feed the camera's actual near/far planes and view geometry into the shader
+	// params. 'view' is the main CViewSetup whose zNear/zFar/fov built the
+	// projection that produced this frame's depth, so the reconstruction
+	// (Neo_LinearDepth distances, Neo_WorldNormal normals) is exact. Materials
+	// without a given param (FindVar -> NULL) are unaffected.
+	if ( view.zNear > 0.0f && view.zFar > view.zNear )
+	{
+		IMaterialVar *pZNearVar = pMaterial->FindVar( "$znear", NULL, false );
+		if ( pZNearVar != NULL )
+			pZNearVar->SetFloatValue( view.zNear );
+
+		IMaterialVar *pZFarVar = pMaterial->FindVar( "$zfar", NULL, false );
+		if ( pZFarVar != NULL )
+			pZFarVar->SetFloatValue( view.zFar );
+	}
+
+	// Reconstruction-method toggle for the world-normal view. Only materials
+	// that declare $normalmethod (dev/neo_worldnormal) are affected; the cvar is
+	// read every frame so A/B switching takes effect immediately.
+	IMaterialVar *pNormalMethodVar = pMaterial->FindVar( "$normalmethod", NULL, false );
+	if ( pNormalMethodVar != NULL )
+		pNormalMethodVar->SetFloatValue( ( float )r_neo_hwdepth_normalmethod.GetInt() );
+
+	// The world-normal reconstruction also needs the FOV tangents (to spread
+	// view-space X/Y from NDC) and the camera basis (to rotate the reconstructed
+	// view normal into world space). Fed only when the material asks for them.
+	IMaterialVar *pTanXVar = pMaterial->FindVar( "$tanx", NULL, false );
+	if ( pTanXVar != NULL )
+	{
+		float flAspect = ( view.m_flAspectRatio != 0.0f ) ? view.m_flAspectRatio :
+			( view.height > 0 ? ( float )view.width / ( float )view.height : 1.0f );
+		// view.fov is the FULL horizontal FOV in degrees; tanX = tan(fovX/2).
+		float flTanX = tan( view.fov * ( 3.14159265358979f / 360.0f ) );
+		float flTanY = flTanX / flAspect; // CalcFovY: tan(fovY/2) = tan(fovX/2)/aspect
+		pTanXVar->SetFloatValue( flTanX );
+
+		IMaterialVar *pTanYVar = pMaterial->FindVar( "$tany", NULL, false );
+		if ( pTanYVar != NULL )
+			pTanYVar->SetFloatValue( flTanY );
+
+		const Vector &vecRight   = MainViewRight();
+		const Vector &vecUp      = MainViewUp();
+		const Vector &vecForward = MainViewForward();
+
+		IMaterialVar *pRightVar = pMaterial->FindVar( "$viewright", NULL, false );
+		if ( pRightVar != NULL )
+			pRightVar->SetVecValue( vecRight.x, vecRight.y, vecRight.z );
+		IMaterialVar *pUpVar = pMaterial->FindVar( "$viewup", NULL, false );
+		if ( pUpVar != NULL )
+			pUpVar->SetVecValue( vecUp.x, vecUp.y, vecUp.z );
+		IMaterialVar *pFwdVar = pMaterial->FindVar( "$viewforward", NULL, false );
+		if ( pFwdVar != NULL )
+			pFwdVar->SetVecValue( vecForward.x, vecForward.y, vecForward.z );
+	}
+
+	CMatRenderContextPtr pRenderContext( materials );
+
+	if ( r_neo_hwdepth_overlaydraw.GetInt() == 1 )
+	{
+		// DrawScreenSpaceRectangle - the proven fullscreen-2D primitive that
+		// every Neo post-process effect (SSAO, Gaussian blur, colorblind,
+		// vignette) uses together with the shared neo_passthrough_vs30 vertex
+		// shader. That VS passes positions through verbatim, so it relies on
+		// the engine to supply the quad in clip space; DrawScreenSpaceRectangle
+		// does that and sets up the 2D projection/orientation itself. A
+		// hand-built mesh fed pixel coordinates would land outside clip space
+		// and be clipped away - the draw is still submitted (the shader's
+		// DYNAMIC_STATE runs and the trace prints), but zero pixels rasterize.
+		const int texW = pSampleTex->GetActualWidth();
+		const int texH = pSampleTex->GetActualHeight();
+
+		pRenderContext->DrawScreenSpaceRectangle(
+			pMaterial,
+			view.x, view.y, view.width, view.height,       // destination rect
+			0.0f, 0.0f,                                    // source texel at dest top-left
+			( float )( texW - 1 ), ( float )( texH - 1 ),  // source texel at dest bottom-right
+			texW, texH );                                  // source texture size
+	}
+	else
+	{
+		pRenderContext->OverrideDepthEnable( true, false ); //don't write to depth
+		pRenderContext->DrawScreenSpaceQuad( pMaterial );
+		pRenderContext->OverrideDepthEnable( false, true );
+	}
+
+	pMaterial->DecrementReferenceCount();
+}
+
+void NeoHWDepth_DrawDeferredOverlay( const CViewSetup &view )
+{
+	if ( !s_bNeoHWDepthOverlayPending )
+		return;
+
+	s_bNeoHWDepthOverlayPending = false;
+
+	// The path may have been disabled mid-frame (or the cvar toggled off);
+	// never draw a stale overlay.
+	if ( !s_bNeoHWDepthSceneActive || !r_depthoverlay.GetBool() )
+		return;
+
+	NeoHWDepth_DrawOverlay( view );
+
+	// Diagnostics (mat_dump_rts 1; requires mat_queue_mode 0): dump what
+	// actually reached the screen. Only the backbuffer is dumped here: an
+	// earlier attempt to push the offscreen color target before dumping read
+	// backbuffer contents instead (PushRenderTargetAndViewport + ReadPixels
+	// don't compose the way the engine's own SetRenderTargetAndViewPort-based
+	// bloom dumps do). The INTZ texture can't be dumped directly anyway
+	// (ReadPixels is RGBA8888); view raw depth via
+	// r_neo_hwdepth_overlaytex _rt_FullFrameDepthHW instead.
+	if ( g_bDumpRenderTargets )
+	{
+		DumpTGAofRenderTarget( view.width, view.height, "NeoFinalBackBuffer" );
+	}
+}
+#endif // NEO
 
 
 #define FREEZECAM_SNAPSHOT_FADE_SPEED 340
@@ -1512,7 +1950,38 @@ void CViewRender::ViewDrawScene( bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxV
 
 	ParticleMgr()->IncrementFrameCode();
 
+#ifdef NEO
+	// Neo: hardware depth path (mode 1) - draw the scene into the offscreen
+	// color target with hardware depth attached. The push deliberately stays
+	// active through the overlay/effects draws below (glow, precipitation,
+	// 3D debug lines, client effects): they then depth-test against the
+	// scene's hardware depth (INTZ) instead of the backbuffer's depth -
+	// which mode 1 clears in SetupMain3DView but never writes - and
+	// composite into the offscreen color. (Drawing them after an early blit
+	// made glow sprites pass the depth test against the cleared far buffer
+	// and show through walls.) The blit to the backbuffer happens after
+	// client effects, before RenderView's post-processing.
+	const bool bNeoHWDepthMode1 = s_bNeoHWDepthSceneActive && NeoHWDepth_Mode() == 1 && viewID == VIEW_MAIN;
+	if ( bNeoHWDepthMode1 )
+	{
+		CMatRenderContextPtr pRenderContext( materials );
+
+		pRenderContext->PushRenderTargetAndViewport( NeoHWDepth_ColorTarget(), NeoHWDepth_GetTexture(),
+			viewRender.x, viewRender.y, viewRender.width, viewRender.height );
+
+		pRenderContext.SafeRelease();
+	}
+#endif // NEO
+
 	DrawWorldAndEntities( drawSkybox, viewRender, nClearFlags, pCustomVisibility );
+
+#ifdef NEO
+	// Neo: the deferred hardware depth overlay (r_depthoverlay) is NOT drawn
+	// here - it is consumed at the end of CDebugViewRender::Draw2DDebuggingInfo
+	// (after scene, post-processing and HUD), where the INTZ texture is
+	// unbound and screen-space drawing is proven to work. See
+	// NeoHWDepth_DrawDeferredOverlay in this file.
+#endif // NEO
 
 	// Disable fog for the rest of the stuff
 	DisableFog();
@@ -1542,6 +2011,27 @@ void CViewRender::ViewDrawScene( bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxV
 	// Draw client side effects
 	// NOTE: These are not sorted against the rest of the frame
 	clienteffects->DrawEffects( gpGlobals->frametime );	
+
+#ifdef NEO
+	// Neo: end of the mode 1 offscreen region - everything above (scene,
+	// glow, precipitation, debug lines, client effects) drew into the
+	// offscreen color target with hardware depth attached; pop and blit it
+	// to the backbuffer. Float HDR already rendered into _rt_FullFrameFB
+	// (which post-processing reads directly), so no blit is needed there.
+	if ( bNeoHWDepthMode1 )
+	{
+		CMatRenderContextPtr pRenderContext( materials );
+
+		pRenderContext->PopRenderTargetAndViewport();
+
+		if ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT )
+		{
+			pRenderContext->CopyTextureToRenderTargetEx( 0, NeoHWDepth_ColorTarget(), NULL, NULL );
+		}
+
+		pRenderContext.SafeRelease();
+	}
+#endif // NEO
 
 	// Mark the frame as locked down for client fx additions
 	SetFXCreationAllowed( false );
@@ -2039,7 +2529,19 @@ void CViewRender::SetupMain3DView( const CViewSetup &viewRender, int &nClearFlag
 	// instead of whatever was previously the render target
 	if( g_pMaterialSystemHardwareConfig->GetHDRType() == HDR_TYPE_FLOAT )
 	{
-		render->Push3DView( viewRender, nClearFlags, GetFullFrameFrameBufferTexture( 0 ), GetFrustum() );
+#ifdef NEO
+		// Neo: mode 2 attaches the hardware depth texture to the view push itself.
+		ITexture *pNeoDepth = ( s_bNeoHWDepthSceneActive && NeoHWDepth_Mode() == 2 ) ?
+			NeoHWDepth_GetTexture() : NULL;
+		if ( pNeoDepth != NULL )
+		{
+			render->Push3DView( viewRender, nClearFlags, GetFullFrameFrameBufferTexture( 0 ), GetFrustum(), pNeoDepth );
+		}
+		else
+#endif // NEO
+		{
+			render->Push3DView( viewRender, nClearFlags, GetFullFrameFrameBufferTexture( 0 ), GetFrustum() );
+		}
 	}
 	else
 	{
@@ -2050,6 +2552,14 @@ void CViewRender::SetupMain3DView( const CViewSetup &viewRender, int &nClearFlag
 			pRTColor = g_pSourceVR->GetRenderTarget( (ISourceVirtualReality::VREye)(viewRender.m_eStereoEye-1), ISourceVirtualReality::RT_Color );
 			pRTDepth = g_pSourceVR->GetRenderTarget( (ISourceVirtualReality::VREye)(viewRender.m_eStereoEye-1), ISourceVirtualReality::RT_Depth );
 		}
+
+#ifdef NEO
+		// Neo: mode 2 (the gate already excludes VR eyes).
+		if ( s_bNeoHWDepthSceneActive && NeoHWDepth_Mode() == 2 )
+		{
+			pRTDepth = NeoHWDepth_GetTexture();
+		}
+#endif // NEO
 
 		render->Push3DView( viewRender, nClearFlags, pRTColor, GetFrustum(), pRTDepth );
 	}
@@ -2156,6 +2666,23 @@ void CViewRender::RenderView( const CViewSetup &viewRender, int nClearFlags, int
 	}
 #endif
 
+#ifdef NEO
+	// Neo: latch whether the hardware depth path is used for this frame's main view.
+	s_bNeoHWDepthSceneActive = NeoHWDepth_PathActive( viewRender ) && ( g_pIntroData == NULL );
+	// Latch the main view's depth planes too, so effects that linearize the INTZ
+	// depth (Neo SSAO) use the exact near/far that produced this frame's depth.
+	s_flNeoHWDepthZNear = viewRender.zNear;
+	s_flNeoHWDepthZFar = viewRender.zFar;
+	// FOV tangents for view-space reconstruction/reprojection (Neo SSAO), computed
+	// identically to the depth overlay. view.fov is the FULL horizontal FOV.
+	{
+		float flAspect = ( viewRender.m_flAspectRatio != 0.0f ) ? viewRender.m_flAspectRatio :
+			( viewRender.height > 0 ? ( float )viewRender.width / ( float )viewRender.height : 1.0f );
+		s_flNeoHWDepthTanX = tan( viewRender.fov * ( 3.14159265358979f / 360.0f ) );
+		s_flNeoHWDepthTanY = s_flNeoHWDepthTanX / flAspect;
+	}
+#endif
+
 	CMatRenderContextPtr pRenderContext( materials );
 	ITexture *saveRenderTarget = pRenderContext->GetRenderTarget();
 	pRenderContext.SafeRelease(); // don't want to hold for long periods in case in a locking active share thread mode
@@ -2198,6 +2725,32 @@ void CViewRender::RenderView( const CViewSetup &viewRender, int nClearFlags, int
 		SetupMain3DView( viewRender, nClearFlags );
 
 #ifdef NEO
+		// Neo: hardware depth path - prepare the targets the scene will draw into
+		// this frame. Mode 1 draws into an offscreen color target, which must be
+		// cleared before the skybox/world draw (the main view push cleared the
+		// backbuffer/_rt_FullFrameFB instead, and CSkyboxView::Setup consumes the
+		// clear flags). Mode 2 asks for the attached depth to be cleared too, in
+		// case the engine doesn't clear externally attached depth textures.
+		if ( s_bNeoHWDepthSceneActive )
+		{
+			CMatRenderContextPtr pRenderContext( materials );
+
+			if ( NeoHWDepth_Mode() == 1 )
+			{
+				ITexture *pColor = NeoHWDepth_ColorTarget();
+				pRenderContext->PushRenderTargetAndViewport( pColor, NeoHWDepth_GetTexture(),
+					viewRender.x, viewRender.y, viewRender.width, viewRender.height );
+				pRenderContext->ClearBuffers( true, true, false );
+				pRenderContext->PopRenderTargetAndViewport();
+			}
+			else
+			{
+				pRenderContext->ClearBuffers( false, true, false );
+			}
+
+			pRenderContext.SafeRelease();
+		}
+
 		// Reflections must be prepped before the skybox, or else reflections inside the skybox will be behind
 		render->GetVisibleFogVolume( viewRender.origin, &m_fogVolumeInfo );
 		DetermineWaterRenderInfo( m_fogVolumeInfo, m_waterInfo );
@@ -5325,6 +5878,24 @@ void CSkyboxView::Draw()
 		pRTColor = g_pSourceVR->GetRenderTarget( (ISourceVirtualReality::VREye)(m_eStereoEye-1), ISourceVirtualReality::RT_Color );
 		pRTDepth = g_pSourceVR->GetRenderTarget( (ISourceVirtualReality::VREye)(m_eStereoEye-1), ISourceVirtualReality::RT_Depth );
 	}
+
+#ifdef NEO
+	// Neo: route the 3D skybox through the same hardware depth targets as the
+	// main scene so sky pixels participate in the depth capture consistently
+	// (the gate already excludes VR eyes).
+	if ( s_bNeoHWDepthSceneActive )
+	{
+		if ( NeoHWDepth_Mode() == 1 )
+		{
+			pRTColor = NeoHWDepth_ColorTarget();
+			pRTDepth = NeoHWDepth_GetTexture();
+		}
+		else
+		{
+			pRTDepth = NeoHWDepth_GetTexture();
+		}
+	}
+#endif // NEO
 
 	DrawInternal(VIEW_3DSKY, true, pRTColor, pRTDepth );
 }

@@ -90,6 +90,21 @@ CLIENTEFFECT_MATERIAL("dev/halo_add_to_screen_outline")
 CLIENTEFFECT_MATERIAL("dev/halo_textured_add_to_screen")
 CLIENTEFFECT_REGISTER_END_CONDITIONAL(engine->GetDXSupportLevel() >= 90)
 #endif
+#ifdef NEO
+CLIENTEFFECT_REGISTER_BEGIN(PrecacheDepthDebug)
+CLIENTEFFECT_MATERIAL("debug/showz")
+// Neo: ___debug is the substitute-texture material for the hardware depth
+// overlay diagnostics (r_neo_hwdepth_overlaytex) and mat_drawTexture; the
+// VMT lives in game/neo/materials.
+CLIENTEFFECT_MATERIAL("___debug")
+// Neo: linearized-depth debug view (Neo_LinearDepth shader in
+// game_shader_dx9.dll); drawn through the same overlay path.
+CLIENTEFFECT_MATERIAL("dev/neo_lineardepth")
+// Neo: world-space normal reconstruction from hardware depth (Neo_WorldNormal
+// shader in game_shader_dx9.dll); drawn through the same overlay path.
+CLIENTEFFECT_MATERIAL("dev/neo_worldnormal")
+CLIENTEFFECT_REGISTER_END_CONDITIONAL(engine->GetDXSupportLevel() >= 90)
+#endif // NEO
 #define ACHIEVEMENT_ANNOUNCEMENT_MIN_TIME 10
 
 class CHudWeaponSelection;

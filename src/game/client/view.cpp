@@ -439,6 +439,13 @@ void CViewRender::Init( void )
 	materials->EndRenderTargetAllocation();
 
 #endif
+
+	// Neo: create the hardware depth texture (D3D9 INTZ) for screenspace
+	// effects. Created unconditionally (its own texture name, so failures are
+	// inert) so r_neo_hwdepth_enable can be toggled at runtime. See viewrender.cpp.
+#ifdef NEO
+	NeoHWDepth_CreateTexture();
+#endif
 }
 
 //-----------------------------------------------------------------------------

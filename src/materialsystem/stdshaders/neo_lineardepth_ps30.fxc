@@ -1,0 +1,45 @@
+// Neo: linearized-depth debug view.
+//
+// Samples the hardware depth render target (_rt_FullFrameDepthHW, INTZ) and
+// converts the nonlinear window-space depth into view-space distance so the
+// result can be displayed (and later consumed by the comic/SSAO effects).
+//
+// Sampling convention follows showz_ps2x.fxc: on ps2x the depth comes back
+// in the .r channel (see r_neo_lineardepth_channel for a runtime switch).
+//
+// Depth mapping (standard D3D perspective, z in [0,1], d = view distance):
+//     z = f * (d - n) / (d * (f - n))
+// inverted:
+//     d = n * f / (f - z * (f - n))
+#include "common_ps_fxc.h"
+
+sampler DepthTextureSampler : register( s0 );
+
+// c0: x = zNear, y = zFar, z = display range, w = gamma
+const float4 g_LinearDepthParams : register( c0 );
+
+// c1: x = channel select (0 = .r, 1 = .a), unused rest
+const float4 g_LinearDepthSelect : register( c1 );
+
+float4 main( float2 baseTexCoord : TEXCOORD0 ) : COLOR
+{
+	float4 fRaw = tex2D( DepthTextureSampler, baseTexCoord );
+
+	float fDepth = ( g_LinearDepthSelect.x > 0.5 ) ? fRaw.a : fRaw.r;
+
+	float flNear  = g_LinearDepthParams.x;
+	float flFar   = g_LinearDepthParams.y;
+	float flRange = g_LinearDepthParams.z;
+	float flGamma = g_LinearDepthParams.w;
+
+	// Invert the perspective depth mapping; guard against the far-plane
+	// singularity (denominator -> 0) by clamping to the far distance.
+	float flDenom = flFar - fDepth * ( flFar - flNear );
+	float flDist  = flNear * flFar / max( flDenom, 0.0001 );
+
+	// Normalize for display, then gamma.
+	float flOut = clamp( flDist / flRange, 0.0, 1.0 );
+	flOut = pow( flOut, max( flGamma, 0.01 ) );
+
+	return FinalOutput( float4( flOut, flOut, flOut, 1.0f ), 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+}

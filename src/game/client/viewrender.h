@@ -82,6 +82,28 @@ enum view_id_t
 };
 view_id_t CurrentViewID();
 
+#ifdef NEO
+//-----------------------------------------------------------------------------
+// Neo: hardware-resolved depth capture for screenspace effects.
+// The main view is rendered against a D3D9 INTZ depth-stencil texture so
+// effects (SSAO, comic outlines, DoF, ...) can sample real hardware depth.
+// Implemented in viewrender.cpp; see r_neo_hwdepth_enable / r_neo_hwdepth_mode.
+//-----------------------------------------------------------------------------
+bool		NeoHWDepth_CreateTexture( void );			// CViewRender::Init; inert unless INTZ is supported
+bool		NeoHWDepth_IsEnabled( void );				// cvar on && depth texture created
+bool		NeoHWDepth_PathActive( const CViewSetup &view );	// full per-frame/per-view gate
+bool		NeoHWDepth_SceneActive( void );				// this frame's main view latched capture on (see RenderView)
+void		NeoHWDepth_DeferOverlay( void );				// latch r_depthoverlay for deferred draw (INTZ can't be sampled while depth-bound)
+void		NeoHWDepth_DrawDeferredOverlay( const CViewSetup &view );	// consumed at end of Draw2DDebuggingInfo (viewdebug.cpp)
+int			NeoHWDepth_Mode( void );						// 1 = offscreen color + blit, 2 = attach depth to main view
+ITexture	*NeoHWDepth_GetTexture( void );				// hardware depth texture, NULL if not ready
+ITexture	*NeoHWDepth_ColorTarget( void );				// mode 1 offscreen color target, NULL if unavailable
+float		NeoHWDepth_GetZNear( void );					// main view's zNear, latched per-frame (depth linearization)
+float		NeoHWDepth_GetZFar( void );					// main view's zFar, latched per-frame
+float		NeoHWDepth_GetTanX( void );					// tan(fovX/2), latched per-frame (view-space reconstruction)
+float		NeoHWDepth_GetTanY( void );					// tan(fovY/2), latched per-frame
+#endif // NEO
+
 //-----------------------------------------------------------------------------
 // Purpose: Stored pitch drifting variables
 //-----------------------------------------------------------------------------

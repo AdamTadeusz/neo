@@ -119,6 +119,33 @@ void UpdateFullScreenDepthTexture( void )
 	if( !g_pMaterialSystemHardwareConfig->SupportsPixelShaders_2_b() )
 		return;
 
+#ifdef NEO
+	// Neo: when the hardware depth path captured this frame's main view, real
+	// depth lives in the INTZ depth texture - there is no color copy to make.
+	//
+	// The overlay itself must NOT be drawn here: this runs inside the render
+	// target push (mode 1) / view push (mode 2), so the INTZ texture is still
+	// bound as the depth-stencil target, and D3D9 silently rejects sampling a
+	// texture bound as depth-stencil. Instead, latch the overlay as pending;
+	// ViewDrawScene draws it after the push is popped (see
+	// NeoHWDepth_DrawDeferredOverlay). Gated on the same per-frame latch the
+	// capture hooks use, so the overlay and the capture can't disagree (e.g.
+	// MSAA toggled on mid-session).
+	if ( NeoHWDepth_SceneActive() )
+	{
+		CMatRenderContextPtr pRenderContext( materials );
+
+		pRenderContext->SetFullScreenDepthTextureValidityFlag( true );
+
+		if( r_depthoverlay.GetBool() )
+		{
+			NeoHWDepth_DeferOverlay();
+		}
+
+		return;
+	}
+#endif // NEO
+
 	ITexture *pDepthTex = GetFullFrameDepthTexture();
 	CMatRenderContextPtr pRenderContext( materials );
 

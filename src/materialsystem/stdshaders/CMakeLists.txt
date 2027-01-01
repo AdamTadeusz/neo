@@ -117,6 +117,7 @@ target_sources_grouped(
     FILES
     #Neo_MotionVision_ModelShader.cpp
     Neo_GaussianBlur_Shader.cpp
+    Neo_LinearDepth_Shader.cpp
     Neo_MotionVision.cpp
     neo_motion_model_dx9.cpp
     neo_motion_model_dx9_helper.cpp
@@ -130,6 +131,7 @@ target_sources_grouped(
     neo_thermal_model_dx9.cpp
     neo_thermal_model_dx9_helper.cpp
     neo_thermal_model_dx9_helper.h
+    Neo_WorldNormal_Shader.cpp
     Neo_colorblind.cpp
     Neo_refract.cpp
     Neo_refract_dx9_helper.cpp

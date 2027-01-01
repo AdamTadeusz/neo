@@ -21,7 +21,7 @@ float4 main( const PS_INPUT i ) : COLOR
 	// MIDDLE ROW
 	float4 s21 = tex2D( texturesampler, i.vTexCoord + float2( -g_TexelSize.x, 0 ) );				// LEFT
 	float4 col = tex2D( texturesampler, i.vTexCoord );												// DEAD CENTER
-	float4 s23 = tex2D( texturesampler, i.vTexCoord + float2( -g_TexelSize.x, 0 ) );				// RIGHT
+	float4 s23 = tex2D( texturesampler, i.vTexCoord + float2( g_TexelSize.x, 0 ) );				// RIGHT
  
 	// LAST ROW
 	float4 s31 = tex2D( texturesampler, i.vTexCoord + float2( -g_TexelSize.x, g_TexelSize.y ) );	// LEFT
